@@ -129,6 +129,13 @@ Write the test that fails when the behaviour breaks, not the test that fails whe
 someone next tidies the file. A single test that protects a contract is worth
 more than five that pin down incidental geometry or exact draw order.
 
+On Windows, tests that overwrite the clipboard require VIVA_WINDOWS_CLIPBOARD=1.
+Tests that inject physical keys or register native hotkeys require
+VIVA_NATIVE_GLOBAL_SHORTCUT_TEST=1 on a task-owned input desktop. Run these
+suites separately from other packages that open windows or use the clipboard;
+CI opts in explicitly. An opted-in keyboard test fails if it cannot obtain the
+foreground, so a locked or noninteractive session is not a native acceptance pass.
+
 Real windows matter. A change to window, focus, tray, close, or frame scheduling
 behaviour should be checked on an actual desktop, not only in a unit test, and
 the pull request should say which platforms you saw it on. Do not describe

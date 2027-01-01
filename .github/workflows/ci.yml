@@ -540,6 +540,13 @@ jobs:
         env:
           VIVA_NATIVE_GLOBAL_SHORTCUT_TEST: '1'
         run: go test ./internal/platform/windows -run '^TestNativeGlobalShortcutRegistration$' -count=1 -v
+      # Physical input belongs to this runner, never to an ordinary parallel
+      # go test run on an interactive user's desktop. Opting in requires the
+      # foreground and native hotkey registration; these tests fail if absent.
+      - name: Native Windows captured keyboard and system close
+        env:
+          VIVA_NATIVE_GLOBAL_SHORTCUT_TEST: '1'
+        run: go test -race ./internal/platform/windows -run '^Test(AFocusedWindowTakesTheWindowsKeyChords|CapturedWindowBlocksHostRegisterHotKey|RealAltF4ClosesWindow)$' -count=1 -v -timeout=2m
       - name: Desktop minimize and Jump List contracts
         run: go test ./internal/platform/windows ./app ./headless -run '^TestDesktop' -count=1 -v
       # This owns only its CI AppID and runs in a separate process, since a
@@ -551,7 +558,7 @@ jobs:
       - name: Native Windows clipboard transactions
         env:
           VIVA_WINDOWS_CLIPBOARD: '1'
-        run: go test ./internal/platform/windows -run '^Test(ColumnClipboardNative|SetClipboardWithSequenceMatchesRealClipboard$)' -count=1 -v -timeout=2m
+        run: go test ./internal/platform/windows -run '^Test(ColumnClipboardNative|SetClipboardWithSequenceMatchesRealClipboard$|ClipboardFilePromises(ReachTheClipboardLazily|KeepTheWindowResponsiveDuringASlowRead)$|ReplacingAPromise(WithTextReleasesIt|DuringASlowReadKeepsTheStreamAliveUntilReleased)$)' -count=1 -v -timeout=2m
       - name: Native Direct2D text origins, hidden labels and font fallback
         run: go test ./internal/platform/windows -run '^Test(DirectTextLayoutOriginByValue|HiddenNativeEditorDoesNotDrawColorEmoji|TextEngineRasterizesProportionalText|RegisteredFontDrawsFallbackCharacters|ProportionalFacesPassNativeShapingContract|ProportionalFacesHaveSeparateRetainedPictures|TextInputOverlayFollowsTheShapedLine)$' -count=1 -v
       - name: Promised file drag

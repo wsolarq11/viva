@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"os"
 	"runtime"
 	"sync"
 	"testing"
@@ -52,6 +53,9 @@ func sendKeys(t *testing.T, keys ...struct {
 // does not take the foreground for its Start menu. The hook is gone again once the window gives
 // the shortcuts back.
 func TestAFocusedWindowTakesTheWindowsKeyChords(t *testing.T) {
+	if os.Getenv("VIVA_NATIVE_GLOBAL_SHORTCUT_TEST") != "1" {
+		t.Skip("set VIVA_NATIVE_GLOBAL_SHORTCUT_TEST=1 on a task-owned input desktop")
+	}
 	var mu sync.Mutex
 	var keys []input.Key
 	repeats := map[input.Key]bool{} // first press of each key: was it read as auto-repeat?
@@ -106,7 +110,7 @@ func TestAFocusedWindowTakesTheWindowsKeyChords(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !foreground() {
-		t.Skip("this session lets no window take the foreground")
+		t.Fatal("the opted-in native keyboard test needs a foreground window on the input desktop")
 	}
 	if err := window.CaptureSystemShortcuts(true); err != nil {
 		t.Fatal(err)
@@ -246,6 +250,9 @@ func TestAltF4FollowsShortcutCapture(t *testing.T) {
 }
 
 func TestCapturedWindowBlocksHostRegisterHotKey(t *testing.T) {
+	if os.Getenv("VIVA_NATIVE_GLOBAL_SHORTCUT_TEST") != "1" {
+		t.Skip("set VIVA_NATIVE_GLOBAL_SHORTCUT_TEST=1 on a task-owned input desktop")
+	}
 	const vkF15 = 0x7e
 	const hotkeyID = 0x2440
 	const wmHotKey = 0x0312
@@ -287,7 +294,7 @@ func TestCapturedWindowBlocksHostRegisterHotKey(t *testing.T) {
 		}
 	}()
 	if <-hotkeyReady == 0 {
-		t.Skip("RegisterHotKey refused VK_F15 in this session")
+		t.Fatal("RegisterHotKey refused VK_F15 in the opted-in native keyboard session")
 	}
 	defer func() {
 		close(hotkeyStop)
@@ -344,7 +351,7 @@ func TestCapturedWindowBlocksHostRegisterHotKey(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !foreground() {
-		t.Skip("this session lets no window take the foreground")
+		t.Fatal("the opted-in native keyboard test needs a foreground window on the input desktop")
 	}
 	if err := window.CaptureSystemShortcuts(true); err != nil {
 		t.Fatal(err)

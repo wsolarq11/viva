@@ -5,6 +5,7 @@ package windows
 import (
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -25,6 +26,9 @@ type clipboardOutcome struct {
 // content is produced only when the contents format is read, not when the
 // clipboard is filled.
 func TestClipboardFilePromisesReachTheClipboardLazily(t *testing.T) {
+	if os.Getenv("VIVA_WINDOWS_CLIPBOARD") != "1" {
+		t.Skip("set VIVA_WINDOWS_CLIPBOARD=1 on a task-owned clipboard")
+	}
 	events := make(chan platform.FileDropEvent, 4)
 	state, closeWindow := openDropWindow(t, true, events)
 	defer closeWindow()
@@ -148,6 +152,9 @@ func TestClipboardFilePromisesWaitForTheEventLoop(t *testing.T) {
 // copying text over the promise must report the promise released, so the remote
 // data behind it can be let go.
 func TestReplacingAPromiseWithTextReleasesIt(t *testing.T) {
+	if os.Getenv("VIVA_WINDOWS_CLIPBOARD") != "1" {
+		t.Skip("set VIVA_WINDOWS_CLIPBOARD=1 on a task-owned clipboard")
+	}
 	events := make(chan platform.FileDropEvent, 4)
 	state, closeWindow := openDropWindow(t, true, events)
 	defer closeWindow()
@@ -184,6 +191,9 @@ func TestReplacingAPromiseWithTextReleasesIt(t *testing.T) {
 // and verifies the main window event loop still dispatches posted work and
 // input while IStream::Read is blocked.
 func TestClipboardFilePromisesKeepTheWindowResponsiveDuringASlowRead(t *testing.T) {
+	if os.Getenv("VIVA_WINDOWS_CLIPBOARD") != "1" {
+		t.Skip("set VIVA_WINDOWS_CLIPBOARD=1 on a task-owned clipboard")
+	}
 	events := make(chan platform.FileDropEvent, 4)
 	state, closeWindow := openDropWindow(t, true, events)
 	defer closeWindow()
@@ -321,6 +331,9 @@ func (r *blockingPromiseReader) Close() error { return nil }
 // does not block the main window and does not fire the old promise's release
 // callback until the in-flight stream finishes and is released.
 func TestReplacingAPromiseDuringASlowReadKeepsTheStreamAliveUntilReleased(t *testing.T) {
+	if os.Getenv("VIVA_WINDOWS_CLIPBOARD") != "1" {
+		t.Skip("set VIVA_WINDOWS_CLIPBOARD=1 on a task-owned clipboard")
+	}
 	events := make(chan platform.FileDropEvent, 4)
 	state, closeWindow := openDropWindow(t, true, events)
 	defer closeWindow()

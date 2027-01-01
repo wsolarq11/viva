@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"os"
 	"runtime"
 	"sync"
 	"testing"
@@ -85,6 +86,9 @@ func TestAltF4KeyIsLeftToSystemUnlessShortcutsCaptured(t *testing.T) {
 // The keyboard path through the real window procedure: a system Alt+F4
 // closes a window whose OnKey handler does not capture the system shortcuts.
 func TestRealAltF4ClosesWindow(t *testing.T) {
+	if os.Getenv("VIVA_NATIVE_GLOBAL_SHORTCUT_TEST") != "1" {
+		t.Skip("set VIVA_NATIVE_GLOBAL_SHORTCUT_TEST=1 on a task-owned input desktop")
+	}
 	var mu sync.Mutex
 	var keys []platform.KeyEvent
 	ready := make(chan *nativeWindow, 1)
@@ -140,7 +144,7 @@ func TestRealAltF4ClosesWindow(t *testing.T) {
 	}
 	if !foreground() {
 		closeAndWait()
-		t.Skip("this session lets no window take the foreground")
+		t.Fatal("the opted-in native keyboard test needs a foreground window on the input desktop")
 	}
 
 	type press = struct {
