@@ -1,6 +1,7 @@
 # Builds the documentation site in website/ and deploys it to the Cloudflare
 # Pages project "viva-mcp", which serves https://vivaui.dev. A push to main
-# deploys; a pull request only builds, so a fork cannot deploy. website/README.md
+# deploys on vivaui/viva; a fork or pull request builds its current tree only.
+# Forks cannot deploy to that upstream project. website/README.md
 # records the project settings and the two required repository secrets.
 name: website
 
@@ -45,7 +46,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build, test and deploy
+    name: Build, test and optionally deploy
     runs-on: ubuntu-latest
     # Repository secrets are empty when unset, which lets the deploy step notice
     # a repository that has not been configured yet instead of failing red.
@@ -83,16 +84,17 @@ jobs:
           path: website/.version-cache
           key: ${{ runner.os }}-viva-docs-v1
 
-      # A pull request previews the commit it is about, at /.
+      # A fork verifies its current tree rather than presenting upstream release
+      # tags as a release of the fork. Pull requests also preview their own tree.
       - name: Build the static site
-        if: github.event_name == 'pull_request'
+        if: github.repository != 'vivaui/viva' || github.event_name == 'pull_request'
         working-directory: website
         run: npm run build
 
       # A push deploys what the site should serve: the latest release at /,
       # main at /versions/main/, and recent releases below /versions/<tag>/.
       - name: Build every documented version
-        if: github.event_name != 'pull_request'
+        if: github.repository == 'vivaui/viva' && github.event_name != 'pull_request'
         working-directory: website
         env:
           VIVA_VERSION_LIMIT: "6"
@@ -117,10 +119,10 @@ jobs:
       # cloudflare/wrangler-action so the upload uses exactly the version that
       # was tested, and no package is added to the site's lockfile.
       - name: Deploy to Cloudflare Pages
-        if: github.event_name != 'pull_request' && env.CLOUDFLARE_API_TOKEN != ''
+        if: github.repository == 'vivaui/viva' && github.event_name != 'pull_request' && env.CLOUDFLARE_API_TOKEN != ''
         working-directory: website
         run: npx --yes wrangler@4.153.0 pages deploy ../build/docs-site --branch=main
 
       - name: Report a skipped deploy
-        if: github.event_name != 'pull_request' && env.CLOUDFLARE_API_TOKEN == ''
-        run: echo "::notice::CLOUDFLARE_API_TOKEN is not configured, so this build did not deploy."
+        if: github.event_name != 'pull_request' && (github.repository != 'vivaui/viva' || env.CLOUDFLARE_API_TOKEN == '')
+        run: echo "::notice::Deployment is reserved for vivaui/viva with CLOUDFLARE_API_TOKEN configured; this build did not deploy."

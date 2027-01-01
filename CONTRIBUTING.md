@@ -99,6 +99,32 @@ pull request shut. It never skips a release tag.
 A pull request keeps only its newest run. A commit on `main` is never cancelled,
 so every commit a release is cut from has run the whole gate to the end.
 
+### Running CI in a maintained fork
+
+Enable GitHub Actions in the fork's Actions tab before relying on its checks.
+Enabling Actions does not verify an existing commit: push a new commit or run
+the main gate explicitly after `ci.yml` is present on the default branch:
+
+```sh
+gh workflow run ci.yml --repo wsolarq11/viva --ref main
+gh run list --repo wsolarq11/viva --workflow ci.yml
+gh run watch <run-id> --repo wsolarq11/viva --exit-status
+```
+
+A manual run executes every gate job, including disk images. Its benchmark
+baseline is the selected commit's first parent; pass `-f benchmark_base=<commit>`
+to compare with another revision already in the repository. The baseline must
+differ from the tested commit. A queued run or a successful push is not a passing
+gate: verify the final **ci passed** check. Native desktop behaviour still needs
+the platform checks described above.
+
+The text-input, vector-coverage and website workflows also accept manual runs.
+Website runs on forks build and test the current tree; deployment to the
+upstream Cloudflare project, upstream releases (including the Homebrew/Scoop
+tap), and the AtomGit mirror are restricted to `vivaui/viva`. The issue-command
+bot and CI retry workflow operate on the repository that receives the event.
+Do not copy upstream publishing secrets into a fork.
+
 Write the test that fails when the behaviour breaks, not the test that fails when
 someone next tidies the file. A single test that protects a contract is worth
 more than five that pin down incidental geometry or exact draw order.

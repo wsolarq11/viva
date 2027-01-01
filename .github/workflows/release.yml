@@ -27,7 +27,10 @@ concurrency:
 
 jobs:
   # The same gate main runs: the tag commit is tested before anything goes public.
+  # Release manifests and the tap still name the upstream distribution. Forks
+  # use ci.yml directly until they define their own publication destinations.
   gate:
+    if: github.repository == 'vivaui/viva'
     uses: ./.github/workflows/ci.yml
 
   # The viva command, one archive per platform. A macOS program reaches Cocoa
@@ -162,7 +165,7 @@ jobs:
         if: steps.draft.outputs.draft == 'true'
         run: |
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*
-          want=$(cd dist && ls | LC_ALL=C sort)
+          want=$(printf '%s\n' dist/* | sed 's|^dist/||' | LC_ALL=C sort)
           got=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort)
           test "$want" = "$got" || {
             echo "release assets differ from what was built" >&2
@@ -199,7 +202,7 @@ jobs:
   # this job reports that it had nothing to do.
   tap:
     needs: publish
-    if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
+    if: ${{ github.repository == 'vivaui/viva' && !contains(inputs.tag || github.ref_name, '-') }}
     runs-on: ubuntu-latest
     env:
       TAP_TOKEN: ${{ secrets.TAP_TOKEN }}

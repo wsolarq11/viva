@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      benchmark_base:
+        description: Benchmark baseline commit or ref (defaults to the selected commit's first parent)
+        required: false
+        type: string
   # release.yml runs this same gate before it publishes a release.
   workflow_call:
 
@@ -36,10 +42,10 @@ jobs:
       - name: decide whether this change needs the gate
         id: paths
         run: |
-          # A release tag always runs the whole gate: the tag is what ships, so
-          # nothing about its contents may skip a check.
-          case "${{ github.ref }}" in
-            refs/tags/*) printf 'code=true\ndiskimage=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
+          # A manual run verifies the selected commit in full. A release tag
+          # also runs the whole gate: nothing about what ships may skip a check.
+          case "${{ github.event_name }}:${{ github.ref }}" in
+            workflow_dispatch:* | *:refs/tags/*) printf 'code=true\ndiskimage=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
           base="${{ github.event.pull_request.base.sha }}"
           [ -n "$base" ] || base="${{ github.event.before }}"
@@ -258,6 +264,7 @@ jobs:
         run: |
           go test ./ui/video -run '^TestPausedViewDoesNotRebindWakeAndFollowsItsPage$' -count=10 -timeout=30s
           for attempt in 1 2 3; do
+            echo "native video pass $attempt"
             xvfb-run -a go test ./ui/video -run '^TestLinuxNativeVideoView$' -count=1 -timeout=30s -v
           done
       - name: measure opaque frame copies
@@ -572,14 +579,15 @@ jobs:
       - name: Native ARM64 Jump List ABI and arguments
         run: go test ./internal/platform/windows -run '^TestDesktopJump(Task|ListCommits)' -count=1 -v
 
-  # Compare a PR or direct main push with its exact base on one runner.
+  # Compare a PR or direct main push with its exact base on one runner. Manual
+  # runs compare with their first parent unless a baseline was supplied.
   # A slowdown above 20% and at least 100 ns, or a new allocation, fails.
   # Platform, GPU and window benchmarks need dedicated machines.
   benchmarks:
     needs: changes
     if: >-
       needs.changes.outputs.code == 'true' &&
-      (github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
         github.event.before != '0000000000000000000000000000000000000000'))
     runs-on: ubuntu-latest
@@ -593,8 +601,14 @@ jobs:
           cache: true
       - name: checkout the base revision
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: git worktree add --detach ../base "$BASE_SHA"
+          BASE_REF: ${{ inputs.benchmark_base || github.event.pull_request.base.sha || github.event.before || format('{0}^', github.sha) }}
+        run: |
+          base=$(git rev-parse --verify --end-of-options "$BASE_REF^{commit}")
+          test "$base" != "$(git rev-parse HEAD)" || {
+            echo "the benchmark baseline must differ from the tested commit" >&2
+            exit 1
+          }
+          git worktree add --detach ../base "$base"
       - name: compare the benchmarks with the base
         run: .github/scripts/compare-benchmarks.sh ../base
 
