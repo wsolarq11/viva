@@ -9,6 +9,9 @@
 
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
+> This is the independently maintained [wsolarq11/viva fork](https://github.com/wsolarq11/viva).
+> See [FORK.md](FORK.md) for its scope, module identity, and maintenance policy.
+
 <p align="center">
   <a href="https://vivaui.dev/en/">Website</a> ·
   <a href="https://vivaui.dev/en/docs/">Guides</a> ·

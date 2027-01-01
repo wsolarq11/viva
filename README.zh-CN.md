@@ -9,6 +9,9 @@
 
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
+> 这是独立维护的 [wsolarq11/viva fork](https://github.com/wsolarq11/viva)。
+> 改动范围、模块身份与维护约定见 [FORK.md](FORK.md)。
+
 <p align="center">
   <a href="https://vivaui.dev/zh/">官网</a> ·
   <a href="https://vivaui.dev/zh/docs/">指南</a> ·
