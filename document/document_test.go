@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -64,6 +65,9 @@ func TestSaveKeepsTheModeAndLeavesNoTemporaryFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o750); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(path, 0o750); err != nil {
+		t.Fatal(err)
+	}
 	_, revision, err := Read(path)
 	if err != nil {
 		t.Fatal(err)
@@ -75,8 +79,13 @@ func TestSaveKeepsTheModeAndLeavesNoTemporaryFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o750 {
-		t.Fatalf("mode = %v, want 0750", info.Mode().Perm())
+	wantMode := os.FileMode(0o750)
+	if runtime.GOOS == "windows" {
+		// Go maps a writable Windows file to 0666; executable bits do not exist.
+		wantMode = 0o666
+	}
+	if info.Mode().Perm() != wantMode {
+		t.Fatalf("mode = %o, want %o", info.Mode().Perm(), wantMode)
 	}
 	temporary, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".run.sh.tmp-*"))
 	if len(temporary) != 0 {
@@ -125,9 +134,6 @@ func TestChangedReportsAMissingFile(t *testing.T) {
 }
 
 func TestSaveLeavesTheOldFileOnAWriteFailure(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
-	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "notes.txt")
 	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
@@ -137,15 +143,16 @@ func TestSaveLeavesTheOldFileOnAWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if _, err := Save(path, []byte(strings.Repeat("x", 4096)), revision); err == nil {
-		t.Fatal("Save succeeded in a directory it cannot write")
+	wantErr := preventSave(t, path)
+	if _, err := Save(path, []byte(strings.Repeat("x", 4096)), revision); !errors.Is(err, wantErr) {
+		t.Fatalf("Save = %v, want %v", err, wantErr)
 	}
 	actual, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(actual, []byte("old\n")) {
 		t.Fatalf("the old file was damaged: %q, %v", actual, err)
+	}
+	temporary, err := filepath.Glob(filepath.Join(dir, ".notes.txt.tmp-*"))
+	if err != nil || len(temporary) != 0 {
+		t.Fatalf("temporary files after a failed save: %v, %v", temporary, err)
 	}
 }

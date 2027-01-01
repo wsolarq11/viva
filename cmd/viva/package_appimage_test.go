@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -40,7 +41,7 @@ func writeTestRuntime(t *testing.T, machine uint16) (string, []byte) {
 
 func TestPackageLinuxMakesAnAppImage(t *testing.T) {
 	dir := packageLinuxFixture(t, linuxTOML, 512)
-	runtimePath, runtime := writeTestRuntime(t, 62)
+	runtimePath, runtimeData := writeTestRuntime(t, 62)
 	output, err := runLinuxPackage(t, dir, "--format", "appimage", "--appimage-runtime", runtimePath)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
@@ -58,17 +59,22 @@ func TestPackageLinuxMakesAnAppImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o644 {
-		t.Errorf("mode = %o, want 644", info.Mode().Perm())
+	wantMode := os.FileMode(0o644)
+	if runtime.GOOS == "windows" {
+		// Windows represents only the read-only attribute, not POSIX permissions.
+		wantMode = 0o666
+	}
+	if info.Mode().Perm() != wantMode {
+		t.Errorf("mode = %o, want %o", info.Mode().Perm(), wantMode)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(data, runtime) {
+	if !bytes.HasPrefix(data, runtimeData) {
 		t.Fatal("the AppImage does not start with the runtime")
 	}
-	if got := data[len(runtime) : len(runtime)+4]; string(got) != "hsqs" {
+	if got := data[len(runtimeData) : len(runtimeData)+4]; string(got) != "hsqs" {
 		t.Errorf("SquashFS magic at %x, want hsqs", got)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, "build")); len(entries) != 1 {

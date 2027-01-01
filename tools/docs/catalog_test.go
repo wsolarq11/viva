@@ -725,7 +725,11 @@ func TestModelFreePageSnippetsCompile(t *testing.T) {
 	if len(snippets) == 0 {
 		t.Skip("no model-free page snippets")
 	}
-	dir, err := os.MkdirTemp(filepath.Join(root, "build"), "snippetcheck-")
+	buildDir := filepath.Join(root, "build")
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(buildDir, "snippetcheck-")
 	if err != nil {
 		t.Fatal(err)
 	}
