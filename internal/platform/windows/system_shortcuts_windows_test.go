@@ -155,12 +155,28 @@ func TestAFocusedWindowTakesTheWindowsKeyChords(t *testing.T) {
 	if err := window.CaptureSystemShortcuts(false); err != nil {
 		t.Fatal(err)
 	}
-	deadline = time.Now().Add(3 * time.Second)
-	for shortcutHook.handle != 0 && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if shortcutHook.handle != 0 {
-		t.Error("the keyboard hook stayed installed after the shortcuts were given back")
+	// An earlier post can drain this read before the capture message runs.
+	// Observe release within the deadline, always on the hook's owning thread.
+	released := make(chan uintptr, 1)
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		window.state.application.Post(func() { released <- shortcutHook.handle })
+		select {
+		case handle := <-released:
+			if handle == 0 {
+				return
+			}
+		case <-timeout.C:
+			t.Fatal("the event loop did not report the keyboard hook released before the deadline")
+		}
+		select {
+		case <-poll.C:
+		case <-timeout.C:
+			t.Fatal("the keyboard hook stayed installed after the shortcuts were given back")
+		}
 	}
 }
 
