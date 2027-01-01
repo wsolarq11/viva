@@ -48,6 +48,8 @@ type streamDecoder struct {
 	procInputW     int
 	procInputH     int
 	outViews       [2]uintptr // ID3D11VideoProcessorOutputView, one per slot
+	conversion     uintptr    // BGRA staging for exact partial-surface copies
+	conversionView uintptr    // output view owned by the current enumerator
 
 	slots   [2]frameSlot
 	slotOK  bool
@@ -134,6 +136,7 @@ const (
 
 	contextMap          = 14
 	contextUnmap        = 15
+	contextCopyRegion   = 46
 	contextCopyResource = 47
 	contextClearRTV     = 50
 	usageStaging        = 3
@@ -958,6 +961,12 @@ func (d *streamDecoder) presentSample(sample uintptr, placement streamPlacement)
 	if len(regions) == 0 {
 		return streamRect{}, false, nil
 	}
+	partial := !(len(regions) == 1 && regions[0] == (Rect{Width: d.surfaceW, Height: d.surfaceH}))
+	if partial {
+		if err := d.ensureConversionView(); err != nil {
+			return streamRect{}, false, err
+		}
+	}
 
 	target := 0
 	if d.curSlot >= 0 {
@@ -974,7 +983,7 @@ func (d *streamDecoder) presentSample(sample uintptr, placement streamPlacement)
 	}
 	// A partial picture keeps the rest of the surface: copy the other slot
 	// into this one before drawing into it.
-	if d.curSlot >= 0 && !(len(regions) == 1 && regions[0] == (Rect{Width: d.surfaceW, Height: d.surfaceH})) {
+	if d.curSlot >= 0 && partial {
 		invoke(d.context, contextCopyResource, slot.tex, d.slots[d.curSlot].tex)
 	}
 	var inView uintptr
@@ -989,6 +998,9 @@ func (d *streamDecoder) presentSample(sample uintptr, placement streamPlacement)
 		return streamRect{}, false, streamError("ID3D11VideoDevice.CreateVideoProcessorInputView", hr)
 	}
 	outView := d.outViews[target]
+	if partial {
+		outView = d.conversionView
+	}
 	src := rectI{Left: int32(srcX), Top: int32(srcY), Right: int32(srcX + srcW), Bottom: int32(srcY + srcH)}
 	dst := rectI{Left: int32(x1), Top: int32(y1), Right: int32(x2), Bottom: int32(y2)}
 
@@ -997,18 +1009,22 @@ func (d *streamDecoder) presentSample(sample uintptr, placement streamPlacement)
 	var stream videoProcessorStream
 	stream.Enable = 1
 	stream.pInputSurface = inView
-	// Keep the source and destination aligned, even for odd mask edges on
-	// subsampled NV12. Clip the output, with one slot acquisition per sample.
+	// The processor's output target rectangle does not reliably restrict stream
+	// writes on every driver. Convert once, then copy exact BGRA rectangles so
+	// a partial update cannot overwrite preserved pixels, including odd edges.
+	invoke(d.videoCtx, videoCtxSetOutputTargetRect, d.processor, 1, uintptr(unsafe.Pointer(&dst)))
+	hr := invoke(d.videoCtx, videoCtxBlt, d.processor, outView, 0, 1, uintptr(unsafe.Pointer(&stream)))
 	var bounds streamRect
-	var hr uintptr
-	for _, r := range regions {
-		clip := rectI{Left: int32(r.X), Top: int32(r.Y), Right: int32(r.X + r.Width), Bottom: int32(r.Y + r.Height)}
-		invoke(d.videoCtx, videoCtxSetOutputTargetRect, d.processor, 1, uintptr(unsafe.Pointer(&clip)))
-		hr = invoke(d.videoCtx, videoCtxBlt, d.processor, outView, 0, 1, uintptr(unsafe.Pointer(&stream)))
-		if hresultFailed(hr) {
-			break
+	if !hresultFailed(hr) {
+		for _, r := range regions {
+			if partial {
+				box := struct{ Left, Top, Front, Right, Bottom, Back uint32 }{
+					Left: uint32(r.X), Top: uint32(r.Y), Right: uint32(r.X + r.Width), Bottom: uint32(r.Y + r.Height), Back: 1,
+				}
+				invoke(d.context, contextCopyRegion, slot.tex, 0, uintptr(r.X), uintptr(r.Y), 0, d.conversion, 0, uintptr(unsafe.Pointer(&box)))
+			}
+			bounds = unionStreamRect(bounds, streamRect(r))
 		}
-		bounds = unionStreamRect(bounds, streamRect(r))
 	}
 	releaseCom(&inView)
 	invoke(slot.mutex, keyedMutexRelease, 0)
@@ -1021,6 +1037,26 @@ func (d *streamDecoder) presentSample(sample uintptr, placement streamPlacement)
 		d.version = 1
 	}
 	return bounds, true, nil
+}
+
+func (d *streamDecoder) ensureConversionView() error {
+	if d.conversionView != 0 {
+		return nil
+	}
+	if d.conversion == 0 {
+		desc := texture2DDesc{
+			Width: uint32(d.surfaceW), Height: uint32(d.surfaceH), MipLevels: 1, ArraySize: 1,
+			Format: dxgiFormatBGRA, SampleCount: 1, BindFlags: 0x20, // D3D11_BIND_RENDER_TARGET
+		}
+		if hr := invoke(d.device, deviceCreateTexture, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&d.conversion))); hresultFailed(hr) || d.conversion == 0 {
+			return streamError("ID3D11Device.CreateTexture2D(conversion)", hr)
+		}
+	}
+	desc := struct{ ViewDimension, MipSlice, FirstSlice, ArraySize uint32 }{ViewDimension: 1}
+	if hr := invoke(d.videoDevice, videoDeviceCreateOutView, d.conversion, d.enumerator, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&d.conversionView))); hresultFailed(hr) || d.conversionView == 0 {
+		return streamError("ID3D11VideoDevice.CreateVideoProcessorOutputView(conversion)", hr)
+	}
+	return nil
 }
 
 func (d *streamDecoder) ensureProcessor(inputW, inputH int) error {
@@ -1131,6 +1167,7 @@ func (d *streamDecoder) ensureSlots() error {
 }
 
 func (d *streamDecoder) releaseProcessor() {
+	releaseCom(&d.conversionView)
 	for i := range d.outViews {
 		releaseCom(&d.outViews[i])
 	}
@@ -1158,6 +1195,7 @@ func (d *streamDecoder) Close() {
 func (d *streamDecoder) release() {
 	releaseCom(&d.staging)
 	d.releaseProcessor()
+	releaseCom(&d.conversion)
 	for i := range d.slots {
 		freeSharedSlot(&d.slots[i])
 	}

@@ -107,6 +107,20 @@ func splitAccessUnits(data []byte) [][]byte {
 }
 
 func TestH264MaskedFramePreservesGap(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		mask []Rect
+	}{
+		{"odd columns", []Rect{{Width: 13, Height: 64}, {X: 51, Width: 13, Height: 64}}},
+		{"odd rows", []Rect{{Width: 64, Height: 13}, {Y: 51, Width: 64, Height: 13}}},
+		{"even columns", []Rect{{Width: 14, Height: 64}, {X: 50, Width: 14, Height: 64}}},
+	} {
+		t.Run(test.name, func(t *testing.T) { testH264MaskedFrame(t, test.mask) })
+	}
+}
+
+func testH264MaskedFrame(t *testing.T, mask []Rect) {
+	t.Helper()
 	dec, err := NewH264Decoder(64, 64)
 	if errors.Is(err, ErrUnsupported) {
 		t.Skipf("no GPU H.264 decoder: %v", err)
@@ -120,7 +134,7 @@ func TestH264MaskedFramePreservesGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	dest := Rect{Width: 64, Height: 64}
-	mask := []Rect{{Width: 13, Height: 64}, {X: 51, Width: 13, Height: 64}}
+	before := make([]byte, 64*64*4)
 	for i, unit := range splitAccessUnits(data)[:8] {
 		var clips []Rect
 		if i >= 4 {
@@ -129,15 +143,66 @@ func TestH264MaskedFramePreservesGap(t *testing.T) {
 		if _, _, err := dec.Decode(unit, dest, clips...); err != nil {
 			t.Fatal(err)
 		}
+		if i == 3 {
+			if err := dec.ReadPixels(before, dest); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	row := make([]byte, 64*4)
-	if err := dec.ReadPixels(row, Rect{Y: 32, Width: 64, Height: 1}); err != nil {
+	pixels := make([]byte, len(before))
+	if err := dec.ReadPixels(pixels, dest); err != nil {
 		t.Fatal(err)
 	}
-	for x := 0; x < 64; x++ {
-		green, red := row[x*4+1], row[x*4+2]
-		if (x < 13 || x >= 51) && green <= red || x >= 13 && x < 51 && red <= green {
-			t.Fatalf("masked green over red at x=%d: BGRA %v", x, row[x*4:x*4+4])
+	for y := 0; y < 64; y++ {
+		for x := 0; x < 64; x++ {
+			inside := false
+			for _, r := range mask {
+				inside = inside || x >= r.X && x < r.X+r.Width && y >= r.Y && y < r.Y+r.Height
+			}
+			offset := (y*64 + x) * 4
+			got := [4]byte(pixels[offset : offset+4])
+			want := [4]byte(before[offset : offset+4])
+			if inside && got[1] <= got[2] {
+				t.Fatalf("masked update at (%d,%d): BGRA %v, want green", x, y, got)
+			}
+			if !inside && (got != want || want[2] <= want[1]) {
+				t.Fatalf("preserved red at (%d,%d): BGRA %v, was %v", x, y, got, want)
+			}
 		}
+	}
+}
+
+func BenchmarkH264MaskedFrame(b *testing.B) {
+	data, err := os.ReadFile("../internal/media/testdata/stream.h264")
+	if err != nil {
+		b.Fatal(err)
+	}
+	units := splitAccessUnits(data)
+	for _, size := range []struct {
+		name          string
+		width, height int
+	}{{"64x64", 64, 64}, {"1920x1080", 1920, 1080}} {
+		b.Run(size.name, func(b *testing.B) {
+			dec, err := NewH264Decoder(size.width, size.height)
+			if errors.Is(err, ErrUnsupported) {
+				b.Skipf("no GPU H.264 decoder: %v", err)
+			}
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer dec.Close()
+			dest := Rect{Width: 64, Height: 64}
+			mask := []Rect{{Width: 13, Height: 64}, {X: 51, Width: 13, Height: 64}}
+			if _, _, err := dec.Decode(units[0], dest, mask...); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; b.Loop(); i++ {
+				if _, _, err := dec.Decode(units[i%len(units)], dest, mask...); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
