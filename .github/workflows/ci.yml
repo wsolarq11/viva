@@ -479,6 +479,10 @@ jobs:
       # WARP is a Windows API: this cannot run anywhere else. The file icon and
       # native structure ABI tests are here for the same reason: they build only
       # on Windows.
+      - name: Host delivery, replacement handoff and window placement
+        run: go test -race ./app ./app/singleinstance ./internal/instance ./internal/platform/windows -run 'Delivery|Handoff|Placement' -count=1 -v -timeout=3m
+      - name: Native child process lifecycle
+        run: go test -race ./tools/process -count=1 -v -timeout=3m
       - name: directory picker initial location
         run: go test ./internal/platform/windows ./app -run '^Test(FileDialogInitialDirectory|DriverInterceptsOpenDirectory)$' -count=1 -v
       - name: URL scheme registry association
@@ -506,6 +510,20 @@ jobs:
       # Foundation skips the first, and one without a Direct3D device the last.
       - name: Media engine references and adapter
         run: go test ./internal/media -run '^Test(NotifyRefCountAndDetach|SharedTextureErrorReporting|NewVideoDevice)$' -count=1 -v -timeout=2m
+      - name: Native H.264 masked-frame gap preservation
+        run: |
+          $test = 'TestH264MaskedFramePreservesGap'
+          go test -json ./video -run "^${test}$" -count=1 -timeout=2m | Tee-Object -Variable events
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $results = $events | ConvertFrom-Json
+          $skipped = @($results | Where-Object { $_.Action -eq 'skip' -and ($_.Test -eq $test -or $_.Test -like "$test/*") })
+          if ($skipped.Count -gt 0) {
+            '::notice::H.264 mask cases skipped; native codec acceptance remains unverified. See the test events for the unsupported capability.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          } else {
+            $passed = $results | Where-Object { $_.Action -eq 'pass' -and $_.Test -eq $test }
+            if (-not $passed) { throw "$test did not run on the Windows runner" }
+            'H.264 masked-frame regression passed on the Windows runner.' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          }
       - name: Web view partitions
         run: go test ./internal/platform/windows -run '^Test(APageWithoutAPartitionAsksForNoProfileOfItsOwn|APartitionNamesTheWebView2Profile|AnEphemeralPartitionIsAnOffTheRecordProfile|EphemeralPagesWithoutAPartitionEachGetAProfileOfTheirOwn)$' -count=1 -v
       - name: Terminal keyboard routing
