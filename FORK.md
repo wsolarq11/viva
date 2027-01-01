@@ -29,11 +29,20 @@ capabilities remain in the framework; cdust owns its product behavior.
 The maintained repository is `github.com/wsolarq11/viva`. `origin` points to this
 fork; `upstream` points to `github.com/vivaui/viva`.
 
-This initial source publication retains the upstream Go module path
-`github.com/vivaui/viva`. No fork module version has been released. An independent
-module identity and release pipeline must be established before downstream
-applications can lock a published fork version. Existing upstream installation
-and release instructions describe upstream artifacts.
+The fork retains the upstream Go module path `github.com/vivaui/viva` so that
+upstream fixes and contribution branches do not require import-path rewrites.
+Applications select this repository with a versioned remote `replace` in their
+own `go.mod`, mapping that module to `github.com/wsolarq11/viva` at an immutable
+commit-derived version. The application records its checksums in `go.sum`.
+This is the maintained dependency policy, independent of a local checkout or
+`go.work`; verify application builds with `GOWORK=off`.
+
+Resolve the canonical version using `go list -m -json
+github.com/wsolarq11/viva@<commit>`, then use that returned version in the remote
+replacement. Never point a committed dependency at a local directory or a
+moving branch. Upstream version tags do not identify fork-specific changes.
+Existing upstream CLI installation and release instructions describe upstream
+artifacts; a Go module dependency does not require publishing those CLI assets.
 
 ## Maintenance and validation
 
@@ -43,6 +52,6 @@ not gate maintenance of this fork. Follow the checks in [CONTRIBUTING.md](CONTRI
 Record failures, skipped checks, and the actual desktop combinations tested.
 Do not treat a successful push as a passing CI run or a module release.
 
-The inherited release, website, mirror, and issue workflows still describe
-upstream infrastructure. Publishing fork releases or using those integrations
-requires adapting and validating them for this repository.
+Fork CI operation and publishing safeguards are documented in
+[CONTRIBUTING.md](CONTRIBUTING.md#running-ci-in-a-maintained-fork). The optional
+upstream contribution roadmap is in [docs/fork-contributions.md](docs/fork-contributions.md).
