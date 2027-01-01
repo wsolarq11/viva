@@ -214,7 +214,12 @@ func TestSpacingChangeReplansHeldWake(t *testing.T) {
 	if !correct {
 		t.Error("slower display kept the old deadline")
 	}
-	w.SetSpacing(time.Nanosecond)
+	// A faster display's deadline has already passed. Do not depend on two
+	// clock reads advancing by a nanosecond: Windows may return the same time.
+	w.mu.Lock()
+	w.last = time.Now().Add(-time.Minute)
+	w.mu.Unlock()
+	w.SetSpacing(time.Second)
 	if posts.Load() != 1 || w.Redrawing() != frametrace.Scroll {
 		t.Fatal("faster display lost or delayed the held wake")
 	}

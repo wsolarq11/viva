@@ -15,13 +15,16 @@ import (
 // near the origin can pass while fractional-size snapping shifts this glyph.
 func TestCheckboxCheckIsCenteredInWindowsPixels(t *testing.T) {
 	theme := gfx.LightTheme()
+	const scale = 1.25
+	var box gfx.Rect
 	session, err := headless.Open(app.Config{
 		Title: "Checkbox centering", Width: 512, Height: 640,
 		ClearColor: app.Color{Red: 1, Alpha: 1},
 		Paint: func(canvas *gfx.Canvas, _ gfx.Size) {
 			BeginCheckbox(canvas, theme, gfx.Item(1), gfx.Rect{X: 458, Y: 602}, true).Paint()
+			box = canvas.Rectangles()[0].Bounds
 		},
-	}, nil, headless.Options{Scale: 1.25})
+	}, nil, headless.Options{Scale: scale})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,11 +36,13 @@ func TestCheckboxCheckIsCenteredInWindowsPixels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The 16-point box occupies device pixels x=573..592, y=753..772.
+	// Measure the actual themed box: its default extent is 14 logical pixels.
 	// The clear color is red, so only the white check has green/blue coverage.
-	least, greatest := 800, -1
-	for y := 753; y < 773; y++ {
-		for x := 573; x < 593; x++ {
+	left, top := int(math.Round(float64(box.X*scale))), int(math.Round(float64(box.Y*scale)))
+	width, height := int(math.Round(float64(box.Width*scale))), int(math.Round(float64(box.Height*scale)))
+	least, greatest := top+height, -1
+	for y := top; y < top+height; y++ {
+		for x := left; x < left+width; x++ {
 			color := pixels.RGBAAt(x, y)
 			if color.G > 180 && color.B > 180 {
 				least, greatest = min(least, y), max(greatest, y)
@@ -47,7 +52,8 @@ func TestCheckboxCheckIsCenteredInWindowsPixels(t *testing.T) {
 	if greatest < 0 {
 		t.Fatal("no visible check pixels")
 	}
-	if center := float64(least+greatest+1) / 2; math.Abs(center-763) > 0.5 {
-		t.Fatalf("visible check spans rows %d..%d, center %g; checkbox center is 763", least, greatest, center)
+	want := float64(top) + float64(height)/2
+	if center := float64(least+greatest+1) / 2; math.Abs(center-want) > 0.5 {
+		t.Fatalf("visible check spans rows %d..%d, center %g; checkbox center is %g", least, greatest, center, want)
 	}
 }
