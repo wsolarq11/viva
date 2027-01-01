@@ -92,10 +92,11 @@ type windowState struct {
 	fullscreen         atomic.Bool
 	fullscreenChanging bool
 	// fullscreenSpan is whether the fullscreen window covers every monitor.
-	fullscreenSpan      bool
-	fullscreenDisplay   uintptr
-	fullscreenStyle     uint32
-	fullscreenPlacement windowPlacement
+	fullscreenSpan            bool
+	fullscreenDisplay         uintptr
+	fullscreenStyle           uint32
+	fullscreenPlacement       windowPlacement
+	fullscreenNormalPlacement platform.WindowPlacement
 	backdropState
 	transparency                                 platform.WindowTransparency
 	transparencyChanged                          func(bool)
@@ -229,6 +230,9 @@ type windowsApplication struct {
 	posts      []func()
 	postWake   atomic.Bool
 	wakeWindow atomic.Uintptr
+	sendWake   func(uintptr, uintptr) error // nil uses the native asynchronous send
+	wakeID     uintptr                      // immutable identity; never a Go pointer
+	postErr    error                        // postMu; the first failed reliable send
 	// inGetMessage is true while RunApplication is blocked inside GetMessageW.
 	// A synchronous cross-process WM_CLOSE or WM_ENDSESSION destroys the last
 	// window before GetMessageW returns, so only then must PostQuitMessage wake it.
@@ -420,6 +424,9 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
 	// method off it already when the input asked for that (DisableIME).
 	state.updateIMEAssociation()
 	application.windows++
+	if config.BindDelivery != nil {
+		config.BindDelivery(application.PostChecked)
+	}
 	if config.Waker != nil && config.OnRedraw != nil {
 		config.Waker.Bind(func() {
 			state.redraws.post(func() bool {
@@ -445,12 +452,21 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
 	state.applyTitlebarTheme()
 	state.acceptFiles()
 	state.setIcons(config.Icon)
+	if config.Placement != nil {
+		config.Maximized = config.Placement.Maximized
+		state.config.Maximized = config.Maximized
+	}
 	if state.scale != 1 && (config.HasOrigin || config.WindowMode == platform.WindowPanel) {
 		width, height := state.outerWindowSize(style, state.scale)
 		setWindowPosition.Call(state.window, 0, 0, 0, uintptr(width), uintptr(height), 0x16)
 	}
 	if config.WindowMode != platform.WindowPanel && config.WindowMode != platform.WindowNotification {
-		if config.HasOrigin {
+		if config.Placement != nil {
+			if err := state.restorePlacement(*config.Placement); err != nil {
+				destroyWindow.Call(state.window)
+				return nil, err
+			}
+		} else if config.HasOrigin {
 			state.placeAtOrigin(config.Origin)
 		} else {
 			state.placeOnScreen(style)
@@ -532,6 +548,9 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
 		setForegroundWindow.Call(state.window)
 	}
 	updateWindow.Call(state.window)
+	if config.Placement != nil && config.Placement.FullScreen {
+		state.setFullscreen(true, false, 0)
+	}
 	if config.Web != nil {
 		state.web = newWebHost(state, config.Web, config.NativeViews)
 		if config.Web.Ready != nil {

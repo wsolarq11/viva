@@ -19,6 +19,9 @@ const (
 
 // Script is what the installer script is made from.
 type Script struct {
+	// RunningAppPolicy selects whether setup closes the app or waits for the
+	// user to quit. Zero preserves the existing shutdown behaviour.
+	RunningAppPolicy RunningAppPolicy
 	// Name is the display name; it names the install directory and the Start
 	// Menu shortcut.
 	Name    string
@@ -103,6 +106,9 @@ func numericVersion(version string) (string, error) {
 
 // Generate renders the NSIS script. The same Script gives the same bytes.
 func (script Script) Generate() ([]byte, error) {
+	if script.RunningAppPolicy != RunningAppForce && script.RunningAppPolicy != RunningAppWait {
+		return nil, errors.New("winpkg: unknown running app policy")
+	}
 	name := script.Name
 	switch {
 	case name == "":
@@ -269,6 +275,7 @@ func (script Script) Generate() ([]byte, error) {
 		for _, pair := range [][2]string{
 			{"ProductName", "${APP_NAME}"}, {"CompanyName", "${APP_PUBLISHER}"},
 			{"FileDescription", "${APP_NAME} Setup"}, {"FileVersion", "${APP_VERSION}"}, {"ProductVersion", "${APP_VERSION}"},
+			{"LegalCopyright", ""},
 		} {
 			line(`VIAddVersionKey /LANG=${LANG_%s} "%s" "%s"`, language, pair[0], pair[1])
 		}
@@ -458,84 +465,88 @@ func (script Script) Generate() ([]byte, error) {
 	line(`  Pop $1`)
 	line(`FunctionEnd`)
 	line("")
-	line(`; Closes the programs holding $INSTDIR\${APP_EXE}: the Restart Manager`)
-	line(`; reports the ones using that image and shuts them down, window or not.`)
-	line(`Function ${un}CloseRunningApp`)
-	line(`  Push $0`)
-	line(`  Push $1`)
-	line(`  Push $2`)
-	line(`  Push $3`)
-	line(`  Push $4`)
-	line(`  System::Call '*(&w64 "") p.r1'`)
-	line(`  System::Call '*(&w260 "$INSTDIR\${APP_EXE}") p.r2'`)
-	line(`  System::Call '*(p r2) p.r3'`)
-	line(`  System::Call 'rstrtmgr::RmStartSession(*i .r0, i 0, p r1) i.r4'`)
-	line(`  ${If} $4 == 0`)
-	line(`    System::Call 'rstrtmgr::RmRegisterResources(i r0, i 1, p r3, i 0, p 0, i 0, p 0) i.r4'`)
-	line(`    ${If} $4 == 0`)
-	line(`      ; RmForceShutdown: a copy started at login has no window to answer an`)
-	line(`      ; end-session message, and setup has already asked the user.`)
-	line(`      System::Call 'rstrtmgr::RmShutdown(i r0, i 1, p 0) i.r4'`)
-	line(`    ${EndIf}`)
-	line(`    System::Call 'rstrtmgr::RmEndSession(i r0)'`)
-	line(`  ${EndIf}`)
-	line(`  System::Free $3`)
-	line(`  System::Free $2`)
-	line(`  System::Free $1`)
-	line(`  Pop $4`)
-	line(`  Pop $3`)
-	line(`  Pop $2`)
-	line(`  Pop $1`)
-	line(`  Pop $0`)
-	line(`FunctionEnd`)
-	line("")
-	line(`; Gives the closed program up to three seconds to leave the process table.`)
-	line(`Function ${un}WaitForAppExit`)
-	line(`  Push $1`)
-	line(`  StrCpy $1 0`)
-	line(`  wait_for_exit:`)
-	line(`  Call ${un}IsAppRunning`)
-	line(`  ${If} $0 != 1`)
-	line(`    Pop $1`)
-	line(`    Return`)
-	line(`  ${EndIf}`)
-	line(`  IntOp $1 $1 + 1`)
-	line(`  ${If} $1 > 15`)
-	line(`    Pop $1`)
-	line(`    Return`)
-	line(`  ${EndIf}`)
-	line(`  Sleep 200`)
-	line(`  Goto wait_for_exit`)
-	line(`FunctionEnd`)
-	line("")
-	line(`Function ${un}WaitForAppClosed`)
-	line(`  ${If} ${Silent}`)
-	line(`    Return`)
-	line(`  ${EndIf}`)
-	line(`  Push $0`)
-	line(`  check_running:`)
-	line(`  Call ${un}IsAppRunning`)
-	line(`  ${If} $0 == 2`)
-	line(`    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CHECK_APP_FAILED)" /SD IDCANCEL IDRETRY check_running`)
-	line(`    Pop $0`)
-	line(`    SetErrorLevel 1`)
-	line(`    Abort`)
-	line(`  ${EndIf}`)
-	line(`  ${If} $0 == 1`)
-	line(`  ${AndIf} $ClosedDir != "$INSTDIR"`)
-	line(`    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(CLOSE_APP)" /SD IDCANCEL IDOK close_running`)
-	line(`    Pop $0`)
-	line(`    Abort`)
-	line(`    close_running:`)
-	line(`    StrCpy $ClosedDir "$INSTDIR"`)
-	line(`    Call ${un}CloseRunningApp`)
-	line(`    Call ${un}WaitForAppExit`)
-	line(`    ${If} $0 == 2`)
-	line(`      Goto check_running`)
-	line(`    ${EndIf}`)
-	line(`  ${EndIf}`)
-	line(`  Pop $0`)
-	line(`FunctionEnd`)
+	if script.RunningAppPolicy == RunningAppWait {
+		b.WriteString(waitForUserExit)
+	} else {
+		line(`; Closes the programs holding $INSTDIR\${APP_EXE}: the Restart Manager`)
+		line(`; reports the ones using that image and shuts them down, window or not.`)
+		line(`Function ${un}CloseRunningApp`)
+		line(`  Push $0`)
+		line(`  Push $1`)
+		line(`  Push $2`)
+		line(`  Push $3`)
+		line(`  Push $4`)
+		line(`  System::Call '*(&w64 "") p.r1'`)
+		line(`  System::Call '*(&w260 "$INSTDIR\${APP_EXE}") p.r2'`)
+		line(`  System::Call '*(p r2) p.r3'`)
+		line(`  System::Call 'rstrtmgr::RmStartSession(*i .r0, i 0, p r1) i.r4'`)
+		line(`  ${If} $4 == 0`)
+		line(`    System::Call 'rstrtmgr::RmRegisterResources(i r0, i 1, p r3, i 0, p 0, i 0, p 0) i.r4'`)
+		line(`    ${If} $4 == 0`)
+		line(`      ; RmForceShutdown: a copy started at login has no window to answer an`)
+		line(`      ; end-session message, and setup has already asked the user.`)
+		line(`      System::Call 'rstrtmgr::RmShutdown(i r0, i 1, p 0) i.r4'`)
+		line(`    ${EndIf}`)
+		line(`    System::Call 'rstrtmgr::RmEndSession(i r0)'`)
+		line(`  ${EndIf}`)
+		line(`  System::Free $3`)
+		line(`  System::Free $2`)
+		line(`  System::Free $1`)
+		line(`  Pop $4`)
+		line(`  Pop $3`)
+		line(`  Pop $2`)
+		line(`  Pop $1`)
+		line(`  Pop $0`)
+		line(`FunctionEnd`)
+		line("")
+		line(`; Gives the closed program up to three seconds to leave the process table.`)
+		line(`Function ${un}WaitForAppExit`)
+		line(`  Push $1`)
+		line(`  StrCpy $1 0`)
+		line(`  wait_for_exit:`)
+		line(`  Call ${un}IsAppRunning`)
+		line(`  ${If} $0 != 1`)
+		line(`    Pop $1`)
+		line(`    Return`)
+		line(`  ${EndIf}`)
+		line(`  IntOp $1 $1 + 1`)
+		line(`  ${If} $1 > 15`)
+		line(`    Pop $1`)
+		line(`    Return`)
+		line(`  ${EndIf}`)
+		line(`  Sleep 200`)
+		line(`  Goto wait_for_exit`)
+		line(`FunctionEnd`)
+		line("")
+		line(`Function ${un}WaitForAppClosed`)
+		line(`  ${If} ${Silent}`)
+		line(`    Return`)
+		line(`  ${EndIf}`)
+		line(`  Push $0`)
+		line(`  check_running:`)
+		line(`  Call ${un}IsAppRunning`)
+		line(`  ${If} $0 == 2`)
+		line(`    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CHECK_APP_FAILED)" /SD IDCANCEL IDRETRY check_running`)
+		line(`    Pop $0`)
+		line(`    SetErrorLevel 1`)
+		line(`    Abort`)
+		line(`  ${EndIf}`)
+		line(`  ${If} $0 == 1`)
+		line(`  ${AndIf} $ClosedDir != "$INSTDIR"`)
+		line(`    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(CLOSE_APP)" /SD IDCANCEL IDOK close_running`)
+		line(`    Pop $0`)
+		line(`    Abort`)
+		line(`    close_running:`)
+		line(`    StrCpy $ClosedDir "$INSTDIR"`)
+		line(`    Call ${un}CloseRunningApp`)
+		line(`    Call ${un}WaitForAppExit`)
+		line(`    ${If} $0 == 2`)
+		line(`      Goto check_running`)
+		line(`    ${EndIf}`)
+		line(`  ${EndIf}`)
+		line(`  Pop $0`)
+		line(`FunctionEnd`)
+	}
 	line(`!macroend`)
 	line(`!insertmacro CheckRunning ""`)
 	line(`!insertmacro CheckRunning "un."`)
@@ -565,17 +576,22 @@ func (script Script) Generate() ([]byte, error) {
 	line(`  ${IfNot} ${Errors}`)
 	line(`    Return`)
 	line(`  ${EndIf}`)
-	line(`  ; A running image can be renamed even when it cannot be deleted, so move it aside.`)
-	line(`  Push $1`)
-	line(`  System::Call 'kernel32::GetTickCount()i .r1'`)
-	line(`  ClearErrors`)
-	line(`  Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\${APP_EXE}.$1.old"`)
-	line(`  ${IfNot} ${Errors}`)
-	line(`    Pop $1`)
-	line(`    Return`)
-	line(`  ${EndIf}`)
-	line(`  Pop $1`)
+	if script.RunningAppPolicy != RunningAppWait {
+		line(`  ; A running image can be renamed even when it cannot be deleted, so move it aside.`)
+		line(`  Push $1`)
+		line(`  System::Call 'kernel32::GetTickCount()i .r1'`)
+		line(`  ClearErrors`)
+		line(`  Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\${APP_EXE}.$1.old"`)
+		line(`  ${IfNot} ${Errors}`)
+		line(`    Pop $1`)
+		line(`    Return`)
+		line(`  ${EndIf}`)
+		line(`  Pop $1`)
+	}
 	line(`  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CLOSE_APP_QUIT)" /SD IDCANCEL IDRETRY retry`)
+	if script.RunningAppPolicy == RunningAppWait {
+		line(`  SetErrorLevel 1`)
+	}
 	line(`  Abort`)
 	line(`FunctionEnd`)
 	line(`!macroend`)
@@ -625,47 +641,54 @@ func (script Script) Generate() ([]byte, error) {
 	// image itself. Windows allows renaming it aside but not deleting or
 	// overwriting it, so every extra file gets the same treatment before File
 	// writes over it. The caller pushes the installed path.
-	line(`Function EnsureFileWritable`)
-	line(`  Exch $0`)
-	line(`  Push $1`)
-	line(`  retry_file:`)
-	line(`  ClearErrors`)
-	line(`  Delete "$0"`)
-	line(`  ${IfNot} ${Errors}`)
-	line(`    Pop $1`)
-	line(`    Pop $0`)
-	line(`    Return`)
-	line(`  ${EndIf}`)
-	line(`  ; A loaded image can be renamed but not deleted, so move it aside.`)
-	line(`  System::Call 'kernel32::GetTickCount()i .r1'`)
-	line(`  ClearErrors`)
-	line(`  Rename "$0" "$0.$1.old"`)
-	line(`  ${IfNot} ${Errors}`)
-	line(`    Pop $1`)
-	line(`    Pop $0`)
-	line(`    Return`)
-	line(`  ${EndIf}`)
-	line(`  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CLOSE_APP_QUIT)" /SD IDCANCEL IDRETRY retry_file`)
-	line(`  Abort`)
-	line(`FunctionEnd`)
-	line("")
+	if len(files) > 0 {
+		line(`Function EnsureFileWritable`)
+		line(`  Exch $0`)
+		line(`  Push $1`)
+		line(`  retry_file:`)
+		line(`  ClearErrors`)
+		line(`  Delete "$0"`)
+		line(`  ${IfNot} ${Errors}`)
+		line(`    Pop $1`)
+		line(`    Pop $0`)
+		line(`    Return`)
+		line(`  ${EndIf}`)
+		if script.RunningAppPolicy != RunningAppWait {
+			line(`  ; A loaded image can be renamed but not deleted, so move it aside.`)
+			line(`  System::Call 'kernel32::GetTickCount()i .r1'`)
+			line(`  ClearErrors`)
+			line(`  Rename "$0" "$0.$1.old"`)
+			line(`  ${IfNot} ${Errors}`)
+			line(`    Pop $1`)
+			line(`    Pop $0`)
+			line(`    Return`)
+			line(`  ${EndIf}`)
+		}
+		line(`  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CLOSE_APP_QUIT)" /SD IDCANCEL IDRETRY retry_file`)
+		if script.RunningAppPolicy == RunningAppWait {
+			line(`  SetErrorLevel 1`)
+		}
+		line(`  Abort`)
+		line(`FunctionEnd`)
+		line("")
+	}
 
 	// The finish page runs after installation. The checkbox is MUI's "show
 	// readme" option, so a silent install (/S) skips it and creates no shortcut.
-	// The marker records that this installer created the shortcut once; the
-	// uninstaller deletes only on that marker, so a same-named shortcut the
-	// installer never made survives.
+	// Live target and arguments establish ownership, including old shortcuts
+	// without a registry marker. Unrelated or unreadable links survive.
+	b.WriteString(shortcutOwnership)
 	line(`Function CreateDesktopShortcut`)
+	line(`  Push "$DESKTOP\${APP_NAME}.lnk"`)
+	line(`  Call ShortcutOwnership`)
+	line(`  ${If} $0 == 2`)
+	line(`    Return`)
+	line(`  ${EndIf}`)
 	if script.Icon != "" {
 		line(`  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_ICON}"`)
 	} else {
 		line(`  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"`)
 	}
-	// A failed CreateShortcut leaves the error flag set; do not claim a shortcut
-	// the uninstaller would then delete.
-	line(`  ${IfNot} ${Errors}`)
-	line(`    WriteRegDWORD %s "${UNINSTALL_KEY}" "DesktopShortcut" 1`, root)
-	line(`  ${EndIf}`)
 	line(`FunctionEnd`)
 	line("")
 
@@ -759,10 +782,16 @@ func (script Script) Generate() ([]byte, error) {
 	line(`  File "/oname=${APP_EXE}" "%s"`, fields["program"])
 	if script.Icon != "" {
 		line(`  File "/oname=${APP_ICON}" "%s"`, fields["icon"])
+	}
+	line(`  Push "$SMPROGRAMS\${APP_NAME}.lnk"`)
+	line(`  Call ShortcutOwnership`)
+	line(`  ${If} $0 != 2`)
+	if script.Icon != "" {
 		line(`  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_ICON}"`)
 	} else {
 		line(`  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"`)
 	}
+	line(`  ${EndIf}`)
 	if len(files) > 0 {
 		line(`  ; Native files the program loads at runtime.`)
 	}
@@ -860,8 +889,13 @@ func (script Script) Generate() ([]byte, error) {
 	for _, directory := range extraDirs(files) {
 		line(`  RMDir "$INSTDIR\%s"`, strings.ReplaceAll(directory, "/", `\`))
 	}
-	line(`  Delete "$SMPROGRAMS\${APP_NAME}.lnk"`)
-	line(`  ReadRegDWORD $0 %s "${UNINSTALL_KEY}" "DesktopShortcut"`, root)
+	line(`  Push "$SMPROGRAMS\${APP_NAME}.lnk"`)
+	line(`  Call un.ShortcutOwnership`)
+	line(`  ${If} $0 == 1`)
+	line(`    Delete "$SMPROGRAMS\${APP_NAME}.lnk"`)
+	line(`  ${EndIf}`)
+	line(`  Push "$DESKTOP\${APP_NAME}.lnk"`)
+	line(`  Call un.ShortcutOwnership`)
 	line(`  ${If} $0 == 1`)
 	line(`    Delete "$DESKTOP\${APP_NAME}.lnk"`)
 	line(`  ${EndIf}`)

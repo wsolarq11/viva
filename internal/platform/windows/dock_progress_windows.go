@@ -36,6 +36,7 @@ const (
 	// in this process, which it does: the shell's implementation is a proxy.
 	clsctxInprocServer = 1
 	tbpfNoProgress     = 0
+	tbpfIndeterminate  = 1
 	tbpfNormal         = 2
 	// progressScale is the whole the bar is drawn against.
 	progressScale = 10000
@@ -47,10 +48,6 @@ const (
 // with several windows reports the work of all of them, and each button shows
 // the same bar.
 func (application *windowsApplication) SetProgress(fraction float32) {
-	list := application.taskbarList()
-	if list == 0 {
-		return
-	}
 	known := fraction >= 0 && !math.IsNaN(float64(fraction))
 	if known && fraction > 1 {
 		fraction = 1
@@ -61,11 +58,26 @@ func (application *windowsApplication) SetProgress(fraction float32) {
 		state = tbpfNormal
 		done = uintptr(fraction * progressScale)
 	}
+	application.setTaskbarProgress(state, done)
+}
+
+// SetProgressIndeterminate uses TBPF_INDETERMINATE; zero remains a real
+// normal fraction rather than an overloaded indicator for unknown progress.
+func (application *windowsApplication) SetProgressIndeterminate() error {
+	application.setTaskbarProgress(tbpfIndeterminate, 0)
+	return nil
+}
+
+func (application *windowsApplication) setTaskbarProgress(state, done uintptr) {
+	list := application.taskbarList()
+	if list == 0 {
+		return
+	}
 	windowStates.Range(func(key, value any) bool {
 		window := value.(*windowState)
 		if window.application == application && window.window != 0 {
 			comCall2(list, taskbarSetProgressState, window.window, state)
-			if known {
+			if state == tbpfNormal {
 				comCall3(list, taskbarSetProgressValue, window.window, done, progressScale)
 			}
 		}

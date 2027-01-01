@@ -76,7 +76,12 @@ func (application *Application) Delivery() *Delivery {
 	}
 	if application.delivery == nil {
 		application.delivery = &Delivery{}
-		application.delivery.bind(application.host.Post, &wakeState{})
+		owner := &wakeState{}
+		if host, ok := application.host.(interface{ PostChecked(func()) error }); ok {
+			application.delivery.bindReliable(host.PostChecked, owner)
+		} else {
+			application.delivery.bind(application.host.Post, owner)
+		}
 	}
 	return application.delivery
 }

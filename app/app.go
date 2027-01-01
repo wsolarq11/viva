@@ -100,6 +100,10 @@ type Config struct {
 	// physical desktop pixels, matching Frame's X and Y across mixed-DPI
 	// displays. A Wayland compositor may ignore the requested position.
 	Origin *gfx.Point
+	// Placement restores native normal outer bounds and window state. When set,
+	// it takes precedence over Origin, Width, Height and Maximized for placement.
+	// Currently Windows only; other hosts report ErrUnsupported.
+	Placement *WindowPlacement
 	// Maximized asks the window manager to open the window maximized on Windows
 	// and Linux, while keeping Width, Height and Origin as its restored floating
 	// bounds. Opening maximized reports it through OnMaximize, like maximizing
@@ -425,6 +429,17 @@ type StateSlot struct {
 }
 
 func (config Config) normalize() (Config, error) {
+	if err := validatePlacement(config.Placement); err != nil {
+		return Config{}, err
+	}
+	if config.Placement != nil {
+		if config.WindowMode == WindowPanel || config.WindowMode == WindowNotification || config.WindowMode == windowPreview {
+			return Config{}, fmt.Errorf("%w: placement of a transient window", ErrUnsupported)
+		}
+		p := *config.Placement
+		config.Placement = &p
+		config.Maximized = p.Maximized
+	}
 	watermark, err := config.Watermark.normalized()
 	if err != nil {
 		return Config{}, err

@@ -51,6 +51,10 @@ type Launch struct {
 
 // Instance is the first process's claim on the application.
 type Instance struct {
+	id       string
+	mu       sync.Mutex
+	closed   bool
+	handoff  *Handoff
 	listener net.Listener
 	address  string
 	release  func()
@@ -74,9 +78,13 @@ func Claim(id string, args []string, allowForeground bool, handler func(Launch))
 	}
 	var listenErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		listener, release, stale, attemptErr := listen(address)
+		listener, release, stale, attemptErr := listenUnreserved(address)
+		if errors.Is(attemptErr, ErrHandoffInProgress) {
+			return nil, false, attemptErr
+		}
 		if attemptErr == nil {
 			instance = &Instance{
+				id:       id,
 				listener: listener,
 				address:  address,
 				release:  release,
@@ -116,12 +124,22 @@ func (instance *Instance) Close() {
 		return
 	}
 	instance.once.Do(func() {
+		instance.mu.Lock()
+		instance.closed = true
+		handoff := instance.handoff
+		instance.mu.Unlock()
+		if handoff != nil {
+			handoff.Cancel()
+		}
 		if instance.release != nil {
 			instance.release()
 		} else {
 			instance.listener.Close()
 		}
 		<-instance.done
+		if handoff != nil {
+			handoff.claimReleased()
+		}
 	})
 }
 

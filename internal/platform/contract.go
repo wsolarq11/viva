@@ -31,8 +31,10 @@ type WindowChrome struct {
 
 // Config contains the data needed to create a native window.
 type Config struct {
-	Watermark Watermark
-	Title     string
+	// BindDelivery installs a native, quota-independent dispatch path.
+	BindDelivery func(func(func()) error)
+	Watermark    Watermark
+	Title        string
 	// Class names the application to the desktop environment where it keeps
 	// windows of one application together under a launcher entry (the X11
 	// WM_CLASS). Empty means the executable's file name.
@@ -52,6 +54,7 @@ type Config struct {
 	// screen coordinates. Without one the system places the window.
 	Origin    gfx.Point
 	HasOrigin bool
+	Placement *WindowPlacement
 	// Maximized asks the window manager to open the window maximized on
 	// platforms that support maximization, keeping Width, Height and Origin as
 	// its restored floating bounds.
@@ -765,6 +768,8 @@ type AccessibilityNode struct {
 	Expanded  bool
 	Multiline bool
 	ReadOnly  bool
+	// Search is a text field's search-query purpose; its editing patterns stay unchanged.
+	Search bool
 	// MultiSelectable marks a list whose items can be chosen several at once.
 	MultiSelectable bool
 	// Sort is how a column header orders the rows of its table.

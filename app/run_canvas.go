@@ -262,6 +262,7 @@ func nativeWindowConfig(normalized *Config, painter *painter) (platform.Config, 
 		TaskbarRelaunchName: normalized.TaskbarRelaunchName,
 		MinWidth:            normalized.MinWidth, MinHeight: normalized.MinHeight,
 		Origin: normalized.originPoint(), HasOrigin: normalized.Origin != nil,
+		Placement:           normalized.Placement,
 		Maximized:           normalized.Maximized,
 		StartHidden:         normalized.StartHidden,
 		WindowMode:          platform.WindowMode(normalized.WindowMode),
@@ -314,6 +315,18 @@ func nativeWindowConfig(normalized *Config, painter *painter) (platform.Config, 
 		DynamicTextInput: normalized.TextInput != nil,
 
 		D3D11LegacyUploads: normalized.D3D11LegacyUploads,
+	}
+	if state := normalized.wake; state != nil && state.delivery != nil {
+		config.BindDelivery = func(post func(func()) error) {
+			state.delivery.bindReliable(func(fn func()) error {
+				return post(func() {
+					fn()
+					if !state.ended.Load() {
+						normalized.Invalidator.Invalidate()
+					}
+				})
+			}, state)
+		}
 	}
 	if normalized.TextInput != nil {
 		config.ReadOnlyTextFocused = func() bool {

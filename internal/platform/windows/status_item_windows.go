@@ -20,8 +20,8 @@ const (
 	wmStatusNotify = 0x8010
 	// wmStatusRemove asks the status window to remove the item named in wParam.
 	wmStatusRemove = 0x8011
-	// wmQuitApplication and wmPost are posted to the event-loop thread, not to
-	// a window: the first ends it, the second drains the work Post accepted.
+	// wmQuitApplication ends the loop through its message-only wake window;
+	// wmPost drains posted work there, including inside native modal loops.
 	wmQuitApplication = 0x8012
 	wmPost            = 0x8013
 	// wmHideWindow and wmShowWindow are posted to a window.
@@ -509,8 +509,10 @@ func (item *statusItem) iconRect(window uintptr) (platform.ScreenRect, bool) {
 
 // Quit closes every window, close requests notwithstanding, and ends the loop.
 func (application *windowsApplication) Quit() {
-	if thread := application.thread; thread != 0 {
-		postThreadMessage.Call(uintptr(thread), wmQuitApplication, 0, 0)
+	if window := application.wakeWindow.Load(); window != 0 {
+		if err := application.notifyWake(window, wmQuitApplication); err != nil {
+			application.failDelivery(window, err)
+		}
 	}
 }
 

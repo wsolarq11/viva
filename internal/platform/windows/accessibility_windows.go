@@ -28,6 +28,7 @@ const (
 	uiaNavigateLastChild       = 4
 
 	uiaControlTypeProperty             = 30003
+	uiaLocalizedControlTypeProperty    = 30004
 	uiaAutomationIDProperty            = 30011
 	uiaNameProperty                    = 30005
 	uiaHasKeyboardFocusProperty        = 30008
@@ -57,6 +58,7 @@ const (
 	uiaItemStatusProperty              = 30026
 	uiaCanSelectMultipleProperty       = 30060
 	uiaAriaPropertiesProperty          = 30102
+	uiaAriaRoleProperty                = 30101
 
 	// UIA_HeadingLevel1Id is 80051; "none" is one below it.
 	uiaHeadingLevelNone = 80050
@@ -537,6 +539,8 @@ var propertyOrder = [...]struct {
 	{uiaItemStatusProperty, platform.ChangedSort},
 	{uiaAriaPropertiesProperty, platform.ChangedSort},
 	{uiaCanSelectMultipleProperty, platform.ChangedMultiSelectable},
+	{uiaLocalizedControlTypeProperty, platform.ChangedSearch},
+	{uiaAriaRoleProperty, platform.ChangedSearch},
 }
 
 func appendPropertyChanges(changes []uiaPropertyChange, provider *uiaProvider, oldNode, newNode platform.AccessibilityNode) []uiaPropertyChange {
@@ -1279,6 +1283,16 @@ func propertyVariant(property int32, node platform.AccessibilityNode) (variant, 
 		return stringVariant(node.Label)
 	case uiaControlTypeProperty:
 		return integerVariant(controlTypeForNode(node)), true
+	case uiaLocalizedControlTypeProperty:
+		if node.Role == platform.A11yRoleTextField && node.Search {
+			return stringVariant("search box")
+		}
+		return variant{}, false
+	case uiaAriaRoleProperty:
+		if node.Role == platform.A11yRoleTextField && node.Search {
+			return stringVariant("searchbox")
+		}
+		return variant{}, false
 	case uiaHasKeyboardFocusProperty:
 		return booleanVariant(node.Focused), true
 	case uiaIsTextPatternAvailableProperty:

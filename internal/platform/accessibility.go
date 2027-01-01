@@ -234,6 +234,8 @@ const (
 	ChangedSort
 	// ChangedMultiSelectable is whether a list lets several items be chosen.
 	ChangedMultiSelectable
+	// ChangedSearch is a text field's search-query purpose.
+	ChangedSearch
 )
 
 // DiffAccessibility returns the properties that differ between old and next.
@@ -265,5 +267,6 @@ func DiffAccessibility(old, next AccessibilityNode) AccessibilityChange {
 	set(old.Invalid != next.Invalid, ChangedInvalid)
 	set(old.Sort != next.Sort, ChangedSort)
 	set(old.MultiSelectable != next.MultiSelectable, ChangedMultiSelectable)
+	set(old.Search != next.Search || old.Role != next.Role && (old.Search || next.Search), ChangedSearch)
 	return changes
 }

@@ -159,6 +159,16 @@ func (window resultWindow) SetPosition(x, y int) error {
 	return positioner.SetPosition(x, y)
 }
 
+func (window resultWindow) Placement() (platform.WindowPlacement, error) {
+	control, ok := window.WindowControl.(interface {
+		Placement() (platform.WindowPlacement, error)
+	})
+	if !ok {
+		return platform.WindowPlacement{}, fmt.Errorf("%w: native window placement", ErrUnsupported)
+	}
+	return control.Placement()
+}
+
 func (window resultWindow) SetFullscreen(fullscreen bool) error {
 	control, ok := window.WindowControl.(fullscreenControl)
 	if !ok {
@@ -380,6 +390,13 @@ func (host nativeHost) SetDockBadge(text string) { host.native.SetDockBadge(text
 
 func (host nativeHost) SetProgress(fraction float32) { host.native.SetProgress(fraction) }
 
+func (host nativeHost) SetProgressIndeterminate() error {
+	if native, ok := host.native.(interface{ SetProgressIndeterminate() error }); ok {
+		return native.SetProgressIndeterminate()
+	}
+	return ErrUnsupported
+}
+
 func (host nativeHost) SetIcon(icon WindowIcon) error {
 	setter, ok := host.native.(platform.ApplicationIconSetter)
 	if !ok {
@@ -403,6 +420,14 @@ func (host nativeHost) SetMenuBar(menus []Menu) error {
 func (host nativeHost) Quit() { host.native.Quit() }
 
 func (host nativeHost) Post(fn func()) { host.native.Post(fn) }
+
+func (host nativeHost) PostChecked(fn func()) error {
+	if checked, ok := host.native.(interface{ PostChecked(func()) error }); ok {
+		return checked.PostChecked(fn)
+	}
+	host.native.Post(fn)
+	return nil
+}
 
 func (window resultWindow) SetWatermark(value Watermark) error {
 	control, ok := window.WindowControl.(nativeWatermarkControl)

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	ProtocolVersion = 39
+	ProtocolVersion = 40
 	MaxFrameBytes   = 32 << 20
 	MaxStateBytes   = 8 << 20
 	maxItems        = 200_000
@@ -667,6 +667,7 @@ func encodeCanvas(value CanvasSnapshot) ([]byte, error) {
 		result.bool(hit.Expanded)
 		result.bool(hit.Multiline)
 		result.bool(hit.ReadOnly)
+		result.bool(hit.Search)
 		result.bool(hit.Invalid)
 		result.bool(hit.Secure)
 		result.bool(hit.Focusable)
@@ -824,7 +825,7 @@ func decodeCanvas(data []byte) (CanvasSnapshot, error) {
 		result.Hits[index] = gfx.Hit{
 			ID: value.id(), Bounds: decodeRect(&value), Label: value.string(), Value: value.string(), Hint: value.string(),
 			Scope: value.id(), DialogFooter: value.id(), Layer: value.u16(), Role: gfx.Role(value.u8()), Disabled: value.bool(), Checked: value.bool(),
-			Selected: value.bool(), Expanded: value.bool(), Multiline: value.bool(), ReadOnly: value.bool(), Invalid: value.bool(), Secure: value.bool(), Focusable: value.bool(), Autofocus: value.bool(), Block: value.bool(), BlockSurface: value.bool(), MovesWindow: value.bool(), TakesEdge: value.bool(),
+			Selected: value.bool(), Expanded: value.bool(), Multiline: value.bool(), ReadOnly: value.bool(), Search: value.bool(), Invalid: value.bool(), Secure: value.bool(), Focusable: value.bool(), Autofocus: value.bool(), Block: value.bool(), BlockSurface: value.bool(), MovesWindow: value.bool(), TakesEdge: value.bool(),
 			HideNativeOverlays: value.bool(), NavigationKeys: value.bool(), SelectAllOnFocus: value.bool(), EnterRouting: value.bool(), TypeAhead: value.bool(),
 		}
 		text := gfx.HitText{

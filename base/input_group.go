@@ -66,8 +66,12 @@ const (
 // shadcn's InputGroupButton default.
 type InputGroupSlot struct {
 	Kind InputGroupSlotKind
-	ID   gfx.ID
-	Icon gfx.Icon
+	// SkipTab keeps an addon button out of Tab traversal. It remains available
+	// to a pointer and assistive technology, as a search field's clear action.
+	// Beside Kind it occupies existing padding before ID.
+	SkipTab bool
+	ID      gfx.ID
+	Icon    gfx.Icon
 	// IconTransform moves the painted icon inside its addon without moving the
 	// addon, its label or its hit region.
 	IconTransform gfx.IconTransform

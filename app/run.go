@@ -42,6 +42,7 @@ func Run(config Config) error {
 		MinWidth:            normalized.MinWidth,
 		MinHeight:           normalized.MinHeight,
 		Maximized:           normalized.Maximized,
+		Placement:           normalized.Placement,
 		WindowMode:          platform.WindowMode(normalized.WindowMode),
 		WindowMaterials:     normalized.windowMaterials(),
 		Transparent:         normalized.Transparent,

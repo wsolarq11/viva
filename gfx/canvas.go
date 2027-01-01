@@ -576,6 +576,9 @@ type HitOptions struct {
 	Expandable bool
 	Multiline  bool
 	ReadOnly   bool
+	// Search marks a RoleTextField used to enter a search query. It keeps the
+	// text field's editing patterns while exposing its search purpose.
+	Search bool
 	// Invalid marks a control whose value failed validation, for the runtime to
 	// announce to assistive technology (aria-invalid). The control's own
 	// appearance is the recipe's; this is its semantic state.
@@ -713,7 +716,7 @@ type HitOptions struct {
 func (options HitOptions) IsZero() bool {
 	return options.Role == 0 && options.Cursor == 0 && options.CursorImage == nil && options.CursorImageAt == nil &&
 		options.Value == "" && options.TextSelection == nil && options.Hint == "" && !options.Disabled && !options.FocusableWhenDisabled && !options.SecondaryWhenDisabled &&
-		!options.Checked && !options.Mixed && !options.Selected && !options.MultiSelectable && options.Sort == SortNone && !options.Expanded && !options.Expandable && !options.Multiline && !options.ReadOnly &&
+		!options.Checked && !options.Mixed && !options.Selected && !options.MultiSelectable && options.Sort == SortNone && !options.Expanded && !options.Expandable && !options.Multiline && !options.ReadOnly && !options.Search &&
 		!options.Invalid && !options.Secure && options.Description == "" && options.Level == 0 && options.PosInSet == 0 && options.SetSize == 0 &&
 		options.Live == 0 && options.Range == (ValueRange{}) && !options.SkipFocus && !options.SkipTab && !options.Backdrop && !options.PassSecondary &&
 		!options.PassPrimary && !options.label && !options.Presentational && !options.Autofocus &&
@@ -795,8 +798,11 @@ type Hit struct {
 	Focusable bool
 	// Description, Level, PosInSet, SetSize, Live and Range are the
 	// HitOptions fields of the same names.
-	Description       string
-	Level             uint8
+	Description string
+	Level       uint8
+	// Search is HitOptions.Search. It shares the existing padding after Level
+	// rather than growing every retained hit.
+	Search            bool
 	PosInSet, SetSize int32
 	Live              LiveRegion
 	Range             ValueRange
@@ -2214,7 +2220,7 @@ func (canvas *Canvas) HitWithOptions(id ID, bounds Rect, label string, options H
 		SecondaryWhenDisabled: options.Disabled && options.SecondaryWhenDisabled,
 		Checked:               options.Checked, Mixed: options.Mixed,
 		Selected: options.Selected, Sort: options.Sort, Expanded: options.Expanded, Expandable: options.Expandable || options.Expanded,
-		Multiline: options.Multiline, ReadOnly: options.ReadOnly, Invalid: options.Invalid, Secure: options.Secure,
+		Multiline: options.Multiline, ReadOnly: options.ReadOnly, Search: options.Search, Invalid: options.Invalid, Secure: options.Secure,
 		Description: options.Description, Level: options.Level, PosInSet: options.PosInSet, SetSize: options.SetSize,
 		Live: options.Live, Range: options.Range,
 		Focusable: focusable, SkipTab: focusable && options.SkipTab, Autofocus: options.Autofocus && focusable, IsLabel: options.label, Presentational: options.Presentational, Backdrop: options.Backdrop,

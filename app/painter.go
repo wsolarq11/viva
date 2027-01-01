@@ -2530,6 +2530,7 @@ func (painter *painter) accessibilityNode(hit *gfx.Hit, focused gfx.ID) platform
 		MultiSelectable: hit.MultiSelectable,
 		Multiline:       hit.Multiline,
 		ReadOnly:        hit.ReadOnly,
+		Search:          hit.Search,
 		Invalid:         hit.Invalid,
 		Secure:          hit.Secure,
 		Focusable:       hit.Focusable,

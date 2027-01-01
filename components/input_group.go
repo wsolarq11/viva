@@ -382,7 +382,7 @@ func inputGroupPaintButton(canvas *gfx.Canvas, theme gfx.Theme, bounds gfx.Rect,
 		if label == "" {
 			label = slot.Text
 		}
-		canvas.HitWithOptions(slot.ID, bounds, label, gfx.HitOptions{Role: gfx.RoleButton, Hint: slot.Hint, Disabled: disabled})
+		canvas.HitWithOptions(slot.ID, bounds, label, gfx.HitOptions{Role: gfx.RoleButton, Hint: slot.Hint, Disabled: disabled, SkipTab: slot.SkipTab})
 	}
 }
 

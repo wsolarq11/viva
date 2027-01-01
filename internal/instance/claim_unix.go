@@ -3,6 +3,7 @@
 package instance
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -206,6 +207,21 @@ func peerDisconnected(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) ||
 		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ENOTCONN)
 }
+
+func dialClaim(ctx context.Context, address string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "unix", address)
+}
+
+func claimGate(address string, fn func() error) error {
+	return ErrHandoffUnsupported
+}
+
+func absentReservation(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+// The owner-only Unix claim directory authenticates the same-user connection.
+func handoffPeer(net.Conn) (bool, error) { return false, nil }
 
 // discard removes a stale socket only if the path still points to the same file
 // observed when listen failed, preventing a late starter from unlinking a newer

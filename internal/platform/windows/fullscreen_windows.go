@@ -129,6 +129,12 @@ func (state *windowState) setFullscreen(fullscreen, span bool, monitor uintptr) 
 		}
 		style, _, _ := fullscreenGetStyle.Call(state.window, styleIndex)
 		state.fullscreenPlacement, state.fullscreenStyle = placement, uint32(style)
+		normal, placementErr := state.normalPlacement(placement)
+		if placementErr != nil {
+			state.fail(placementErr)
+			return
+		}
+		state.fullscreenNormalPlacement = normal
 		state.fullscreen.Store(true)
 		state.captionPress.end()
 		if state.config.OnFullscreen != nil {

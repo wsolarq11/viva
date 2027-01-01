@@ -54,6 +54,22 @@ func (b Box) Action(icon gfx.Icon, Label string) Box {
 	return b
 }
 
+// ActionTabStop chooses whether the Action takes a separate stop in Tab
+// traversal. The default is true. Use false for an inline clear action when
+// the field already provides the same keyboard action (for example Escape).
+// The button keeps its accessible name and pointer action; ActionClicked
+// still returns focus to the field. Declare this after Action.
+func (b Box) ActionTabStop(on bool) Box {
+	addons := b.Addons()
+	end := addons.GetEnd()
+	if end.Kind != InputGroupSlotButton {
+		panic("ui: ActionTabStop requires an Action")
+	}
+	end.SkipTab = !on
+	addons.SetEnd(end)
+	return b
+}
+
 // ActionClicked reports whether this paint delivered a press on the field's
 // Action, and moves the focus back to the field.
 func (b Box) ActionClicked() bool {

@@ -3,12 +3,15 @@
 package instance
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"runtime"
+	"time"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -189,6 +192,89 @@ func send(address string, args []string, allowForeground bool) error {
 		grantForeground(pid)
 	}
 	return sendArgs(conn, args)
+}
+
+func dialClaim(ctx context.Context, address string) (net.Conn, error) {
+	conn, err := winio.DialPipeContext(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := verifyPipeServer(conn); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// The short claim gate makes reservation creation and ordinary claim creation
+// one operation across processes. It is never held while waiting for a peer.
+func claimGate(address string, fn func() error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), ioDeadline)
+	defer cancel()
+	return claimGateContext(ctx, address, fn)
+}
+
+func claimGateContext(ctx context.Context, address string, fn func() error) (failure error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	name, err := windows.UTF16PtrFromString(`Local\viva-claim-` + claimName(address))
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateMutex(nil, false, name)
+	if err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return err
+	}
+	defer func() { failure = errors.Join(failure, windows.CloseHandle(h)) }()
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return errors.New("instance: claim gate requires an absolute deadline")
+	}
+	index, err := waitNativeContext(ctx, []windows.Handle{h}, deadline)
+	if index == 0 {
+		defer func() { failure = errors.Join(failure, windows.ReleaseMutex(h)) }()
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return fn()
+}
+
+func absentReservation(err error) bool { return errors.Is(err, os.ErrNotExist) }
+
+func handoffPeer(conn net.Conn) (bool, error) {
+	pipe, ok := conn.(interface{ Fd() uintptr })
+	if !ok {
+		return false, errors.New("instance: peer pipe has no handle")
+	}
+	pid, err := pipeClientPID(windows.Handle(pipe.Fd()))
+	if err != nil {
+		return false, err
+	}
+	if pid == 0 || pid == ^uint32(0) {
+		return false, errors.New("instance: invalid peer process")
+	}
+	peer, err := processUserSID(pid)
+	if err != nil {
+		return false, err
+	}
+	self, err := currentUserSID()
+	if err != nil {
+		return false, err
+	}
+	if !windows.EqualSid(peer, self) {
+		return false, errors.New("instance: peer belongs to another user")
+	}
+	return processElevated(pid)
 }
 
 // discard has nothing to remove: a named pipe goes away with the process that

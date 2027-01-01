@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -24,23 +25,39 @@ const (
 	// presence on any desktop.
 	hwndMessage = ^uintptr(2)
 	// wakeClassName names the message-only window Post wakes.
-	wakeClassName = "VivaNativeWake"
+	wakeClassName   = "VivaNativeWake"
+	wmDeliveryFault = 0x805b
 )
 
 var (
-	wakeClassOnce    sync.Once
-	wakeClassNamePtr *uint16
-	wakeClassErr     error
-	wakeCallbackOnce sync.Once
-	wakeCallback     uintptr
+	sendNotifyMessage = user.NewProc("SendNotifyMessageW")
+	wakeClassOnce     sync.Once
+	wakeClassNamePtr  *uint16
+	wakeClassErr      error
+	wakeCallbackOnce  sync.Once
+	wakeCallback      uintptr
 	// wakeOwner is the application whose loop drains the posted work. There is
 	// one native application per process.
-	wakeOwner atomic.Pointer[windowsApplication]
+	wakeOwner    atomic.Pointer[windowsApplication]
+	wakeIdentity atomic.Uintptr
 )
 
 // wakeProc runs posted work for the wake window. A modal loop dispatches the
 // wake here just as the application's own loop does.
 func wakeProc(window, kind, first, second uintptr) (result uintptr) {
+	if kind == wmDeliveryFault {
+		if application := wakeOwner.Load(); application != nil && application.wakeID == first && application.wakeWindow.Load() == window {
+			application.endDeliveryLoop()
+			return 1
+		}
+		return 0
+	}
+	if kind == wmQuitApplication {
+		if application := wakeOwner.Load(); application != nil {
+			application.closeAll()
+		}
+		return 0
+	}
 	if kind == wmNotificationActivation {
 		activateSystemNotification(window, uint32(first), uint32(second))
 		return 0
@@ -85,6 +102,7 @@ func (application *windowsApplication) openWakeWindow() error {
 	if window == 0 {
 		return fmt.Errorf("windows: create the wake window: %w", err)
 	}
+	application.wakeID = wakeIdentity.Add(1)
 	application.wakeWindow.Store(window)
 	wakeOwner.Store(application)
 	return nil
@@ -96,6 +114,10 @@ func (application *windowsApplication) closeWakeWindow() {
 		removeInteractiveNotifications(window)
 		destroyWindow.Call(window)
 	}
+	application.postMu.Lock()
+	clear(application.posts)
+	application.posts = nil
+	application.postMu.Unlock()
 	wakeOwner.CompareAndSwap(application, nil)
 }
 
@@ -105,6 +127,10 @@ func (application *windowsApplication) Post(fn func()) {
 		return
 	}
 	application.postMu.Lock()
+	if application.postErr != nil {
+		application.postMu.Unlock()
+		return
+	}
 	application.posts = append(application.posts, fn)
 	application.postMu.Unlock()
 	if application.postWake.CompareAndSwap(false, true) && !application.wake() {
@@ -112,6 +138,75 @@ func (application *windowsApplication) Post(fn func()) {
 		// instead of leaving the work queued forever.
 		application.postWake.Store(false)
 	}
+}
+
+// PostChecked uses an asynchronous sent window message. Sent messages are
+// dispatched by GetMessage/PeekMessage even inside modal loops and do not use
+// the bounded posted-message quota. No application pointer crosses Win32.
+// A failed send terminates the native loop through its owner and is returned
+// to Delivery, which terminates outstanding rights.
+func (application *windowsApplication) PostChecked(fn func()) error {
+	if fn == nil {
+		return nil
+	}
+	application.postMu.Lock()
+	if application.postErr != nil {
+		err := application.postErr
+		application.postMu.Unlock()
+		return err
+	}
+	window := application.wakeWindow.Load()
+	if window == 0 {
+		application.postMu.Unlock()
+		return fmt.Errorf("windows: delivery loop has ended")
+	}
+	application.posts = append(application.posts, fn)
+	application.postMu.Unlock()
+	// Do not hold postMu: a send to this thread dispatches synchronously.
+	if err := application.notifyWake(window, wmPost); err != nil {
+		return application.failDelivery(window, err)
+	}
+	return nil
+}
+
+// failDelivery retires queued work and synchronously asks its sole native owner
+// to terminate. This control message never retries a delivery or drains work.
+// No Go lock crosses SendMessage: the owner can be inside a modal loop or
+// already returning from its loop. Only that owner destroys this HWND, after
+// the loop ends; a numeric identity prevents an old fault reaching a reused HWND.
+func (application *windowsApplication) failDelivery(window uintptr, failure error) error {
+	application.postMu.Lock()
+	first := application.postErr == nil
+	if first {
+		application.postErr = failure
+	}
+	err := application.postErr
+	clear(application.posts)
+	application.posts = nil
+	application.postMu.Unlock()
+	if first {
+		sendMessage.Call(window, wmDeliveryFault, application.wakeID, 0)
+	}
+	return err
+}
+
+// endDeliveryLoop runs only in the native owner's window procedure.
+func (application *windowsApplication) endDeliveryLoop() {
+	application.postMu.Lock()
+	err := application.postErr
+	application.postMu.Unlock()
+	application.firstErr = errors.Join(application.firstErr, err)
+	application.closeAll()
+}
+
+func (application *windowsApplication) notifyWake(window, kind uintptr) error {
+	if application.sendWake != nil {
+		return application.sendWake(window, kind)
+	}
+	if sent, _, err := sendNotifyMessage.Call(window, kind, 0, 0); sent == 0 {
+		return fmt.Errorf("windows: send delivery wake: %w", err)
+	}
+	return nil
 }
 
 // wake asks the loop to drain the work Post accepted. The window message is
@@ -137,6 +232,7 @@ func (application *windowsApplication) drainPosts() {
 			return
 		}
 		fn := application.posts[0]
+		application.posts[0] = nil
 		application.posts = application.posts[1:]
 		application.postMu.Unlock()
 		fn()

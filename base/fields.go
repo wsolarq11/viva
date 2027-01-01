@@ -22,7 +22,9 @@ type InputSnapshot struct {
 	Hint             string
 	Disabled         bool
 	ReadOnly         bool
-	Invalid          bool
+	// Search identifies a search query without changing text editing behavior.
+	Search  bool
+	Invalid bool
 	// Warning paints the field with the warning border: something to look at, not a
 	// failure. Invalid wins over it.
 	Warning         bool

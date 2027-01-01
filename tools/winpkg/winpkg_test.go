@@ -255,7 +255,7 @@ func TestGenerateUserScope(t *testing.T) {
 		`!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut`,
 		`LangString CREATE_DESKTOP_SHORTCUT ${LANG_ENGLISH} "Create a desktop shortcut"`,
 		`LangString CREATE_DESKTOP_SHORTCUT ${LANG_SIMPCHINESE} "创建桌面快捷方式"`,
-		`${IfNot} ${Errors}` + "\n" + `    WriteRegDWORD HKCU "${UNINSTALL_KEY}" "DesktopShortcut" 1`,
+		`Call ShortcutOwnership`,
 		`!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"`, "/SD IDCANCEL IDRETRY retry",
 		`RMDir "$INSTDIR"`, "  SetDateSave off\n",
 	} {
@@ -275,7 +275,7 @@ func TestGenerateUserScope(t *testing.T) {
 		`Delete "$INSTDIR\${APP_ICON}"`,
 		`Delete "$INSTDIR\Uninstall.exe"`,
 		`Delete "$SMPROGRAMS\${APP_NAME}.lnk"`,
-		`ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "DesktopShortcut"`,
+		`Call un.ShortcutOwnership`,
 		`${If} $0 == 1`,
 		`Delete "$DESKTOP\${APP_NAME}.lnk"`,
 	} {
@@ -336,8 +336,8 @@ func TestGenerateMachineScope(t *testing.T) {
 	for _, want := range []string{
 		"RequestExecutionLevel admin\n", `InstallDir "$PROGRAMFILES64\${APP_NAME}"`, "SetShellVarContext all",
 		`!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut`,
-		`${IfNot} ${Errors}` + "\n" + `    WriteRegDWORD HKLM "${UNINSTALL_KEY}" "DesktopShortcut" 1`,
-		`ReadRegDWORD $0 HKLM "${UNINSTALL_KEY}" "DesktopShortcut"`,
+		`Call ShortcutOwnership`,
+		`Call un.ShortcutOwnership`,
 		`WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName"`, `DeleteRegKey HKLM "${UNINSTALL_KEY}"`,
 		`ReadRegStr $0 HKLM "${UNINSTALL_KEY}" "InstallLocation"`, "SetRegView 64",
 	} {
@@ -726,7 +726,9 @@ func TestSilentInstallDoesNotCloseTheRunningProgram(t *testing.T) {
 // deleted, so the installer must move it aside before writing over it, exactly
 // as it does for its own image. Asking first would end a silent install.
 func TestEnsureFileWritableMovesALoadedFileAside(t *testing.T) {
-	got := generate(t, sample())
+	script := sample()
+	script.Files = []ExtraFile{{Source: "/tmp/p/runtime.dll", Destination: "runtime.dll"}}
+	got := generate(t, script)
 	start := strings.Index(got, "Function EnsureFileWritable")
 	if start < 0 {
 		t.Fatalf("the script lacks EnsureFileWritable:\n%s", got)

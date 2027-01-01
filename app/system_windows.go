@@ -3,6 +3,8 @@
 package app
 
 import (
+	"errors"
+	"fmt"
 	"github.com/vivaui/viva/gfx"
 	windowsplatform "github.com/vivaui/viva/internal/platform/windows"
 )
@@ -174,6 +176,12 @@ func nativeSetCursorImage(image *gfx.CursorImage) error {
 	return windowsplatform.SetCursorImage(image)
 }
 
-func nativeMoveToTrash(path string) (string, error) { return "", windowsplatform.MoveToTrash(path) }
+func nativeMoveToTrash(path string) (string, error) {
+	result, err := windowsplatform.MoveToTrash(path)
+	if errors.Is(err, windowsplatform.ErrRecycleUnsupported) {
+		return "", fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	return result, err
+}
 
 func nativeClipboardSequence() uint32 { return windowsplatform.ClipboardSequence() }

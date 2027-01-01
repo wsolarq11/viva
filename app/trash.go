@@ -10,11 +10,13 @@ import (
 // MoveToTrash moves an existing local file or directory to the system's trash,
 // from where the user can put it back, as the platform's own file manager does
 // when it deletes: the macOS Trash, the Windows Recycle Bin, or the freedesktop
-// trash of the user's home on Linux. It never deletes permanently; a platform or
-// volume without a trash returns an error wrapping ErrUnsupported and leaves the
-// item where it was.
+// trash of the user's home on Linux. It never requests permanent deletion; a
+// platform or volume without a trash returns an error wrapping ErrUnsupported.
+// Windows refuses non-recyclable items before deletion and checks the resulting
+// recycled item. If cached OS settings nevertheless cause permanent deletion,
+// it reports that failure; the Shell operation cannot be rolled back.
 //
-// It returns where the item now is when the platform says (macOS and Linux), so
+// It returns where the item now is when the platform says, so
 // an application can offer to undo the move, and an empty string otherwise. The
 // path must be absolute and contain no NUL; a symbolic link is moved itself, not
 // its target. Driver-backed runs record the request (Driver.LastTrashedPath) and

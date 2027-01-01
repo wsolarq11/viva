@@ -2,7 +2,8 @@ package app
 
 import "sync"
 
-// PostLimit bounds the updates waiting to run on an application's thread. It is
+// PostLimit bounds ordinary updates not yet begun plus outstanding Completion
+// rights (including callbacks executing) on an application's thread. It is
 // the size of a Windows message queue for one thread (10,000 posted messages,
 // the documented default), the nearest platform limit to what a desktop
 // application queues for the thread that owns its windows.
@@ -38,24 +39,29 @@ const PostLimit = 10000
 // arrive while it runs wait for the next one, so a backlog cannot starve
 // painting.
 //
-// Delivery owns no goroutine, timer or channel.
+// Delivery starts no goroutine or timer. Each reserved Completion owns one
+// channel for its terminal acknowledgement.
 type Delivery struct {
-	mu       sync.Mutex
-	wake     func(func()) // asks the thread to run a drain; nil until the loop binds it
-	owner    *wakeState   // the window (or application) the Delivery is bound to
-	queue    []postEntry
-	running  []postEntry // the batch the thread is running, kept so a drain allocates nothing
-	slots    []*Latest
-	free     []int
-	waking   bool
-	draining bool
-	closed   bool
-	dead     int // entries a released Latest left in the queue
+	mu          sync.Mutex
+	wake        func(func()) // asks the thread to run a drain; nil until the loop binds it
+	owner       *wakeState   // the window (or application) the Delivery is bound to
+	queue       []postEntry
+	ordinary    int // ordinary entries not begun, including the current drain batch
+	completions map[*Completion]struct{}
+	reliable    bool
+	running     []postEntry // the batch the thread is running, kept so a drain allocates nothing
+	slots       []*Latest
+	free        []int
+	waking      bool
+	draining    bool
+	closed      bool
+	dead        int // entries a released Latest left in the queue
 }
 
 type postEntry struct {
-	fn     func()
-	latest *Latest
+	fn         func()
+	latest     *Latest
+	completion *Completion
 }
 
 // Latest is a registered place for a snapshot that a newer one may replace: a
@@ -153,13 +159,14 @@ func (d *Delivery) Post(update func()) bool {
 		d.mu.Unlock()
 		return false
 	}
-	if len(d.queue) >= PostLimit && d.dead != 0 {
+	if len(d.queue) >= PostLimit {
 		d.compact() // places given back do not count against the limit
 	}
-	if len(d.queue) >= PostLimit {
+	if d.ordinary+len(d.completions) >= PostLimit {
 		d.mu.Unlock()
 		return false
 	}
+	d.ordinary++
 	d.queue = append(d.queue, postEntry{fn: update})
 	post, needed := d.takeWake()
 	d.mu.Unlock()
@@ -189,6 +196,9 @@ func (d *Delivery) PostLatest(slot *Latest, update func()) {
 		d.queue[slot.at].fn = update
 		d.mu.Unlock()
 		return
+	}
+	if len(d.queue) >= PostLimit {
+		d.compact()
 	}
 	d.queue = append(d.queue, postEntry{fn: update, latest: slot})
 	slot.at = len(d.queue) - 1
@@ -242,13 +252,34 @@ func (d *Delivery) bind(post func(func()), owner *wakeState) {
 	}
 }
 
+// bindReliable makes a failed native wake terminal for every outstanding right.
+// There is no retry, second completion queue, or dependency on a later Post.
+func (d *Delivery) bindReliable(post func(func()) error, owner *wakeState) {
+	d.mu.Lock()
+	d.reliable = true
+	d.mu.Unlock()
+	d.bind(func(fn func()) {
+		if err := post(fn); err != nil {
+			d.closeWithError(err)
+		}
+	}, owner)
+}
+
 // close refuses updates from now on and drops the ones waiting: the loop ended.
-func (d *Delivery) close() {
+func (d *Delivery) close() { d.closeWithError(ErrDeliveryClosed) }
+
+func (d *Delivery) closeWithError(err error) {
 	if d == nil {
 		return
 	}
 	d.mu.Lock()
 	d.closed, d.wake = true, nil
+	for c := range d.completions {
+		if c.state != completionRunning {
+			c.finishLocked(err)
+		}
+	}
+	d.ordinary = 0
 	clear(d.queue)
 	d.queue, d.dead = nil, 0
 	for _, slot := range d.slots {
@@ -326,27 +357,17 @@ func (d *Delivery) drainUpdates() bool {
 		}()
 		for next < len(batch) {
 			entry := batch[next]
+			batch[next] = postEntry{}
 			next++
-			if entry.fn == nil {
+			fn := d.beginEntry(entry)
+			if fn == nil {
 				continue
 			}
-			if entry.latest != nil && d.released(entry.latest) {
-				// Its place was given back after the batch took it.
-				continue
-			}
-			entry.fn()
+			fn()
 			ran = true
 		}
 	}()
 	return ran
-}
-
-// released reports whether a place was given back.
-func (d *Delivery) released(slot *Latest) bool {
-	d.mu.Lock()
-	released := slot.released
-	d.mu.Unlock()
-	return released
 }
 
 // requeue puts the entries a batch did not reach back, before the entries
@@ -354,7 +375,10 @@ func (d *Delivery) released(slot *Latest) bool {
 func (d *Delivery) requeue(rest []postEntry) {
 	merged := make([]postEntry, 0, len(rest)+len(d.queue))
 	for _, entry := range rest {
-		if entry.fn == nil {
+		if entry.completion != nil && entry.completion.state == completionFinished {
+			continue
+		}
+		if entry.fn == nil && entry.completion == nil {
 			continue
 		}
 		if slot := entry.latest; slot != nil && (slot.released || slot.at >= 0) {
@@ -367,7 +391,7 @@ func (d *Delivery) requeue(rest []postEntry) {
 	merged = append(merged, d.queue...)
 	dead := 0
 	for i, entry := range merged {
-		if entry.fn == nil {
+		if entry.fn == nil && entry.completion == nil {
 			dead++
 			continue
 		}
@@ -383,7 +407,10 @@ func (d *Delivery) requeue(rest []postEntry) {
 func (d *Delivery) compact() {
 	kept := d.queue[:0]
 	for _, entry := range d.queue {
-		if entry.fn == nil {
+		if entry.completion != nil && entry.completion.state == completionFinished {
+			continue
+		}
+		if entry.fn == nil && entry.completion == nil {
 			continue
 		}
 		if entry.latest != nil {
@@ -420,7 +447,12 @@ func (config *Config) attachDelivery() {
 		// asked for before that is dropped, so it asks again when it is.
 		invalidator.waker.SetBindHook(func() {
 			if !state.ended.Load() {
-				state.delivery.bind(post, state)
+				state.delivery.mu.Lock()
+				reliable := state.delivery.reliable
+				state.delivery.mu.Unlock()
+				if !reliable {
+					state.delivery.bind(post, state)
+				}
 			}
 		})
 	}
